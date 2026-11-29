@@ -1,0 +1,174 @@
+{
+  "app_name": "LEGENDS: DOOMSDAY – THE LAST ALLIANCE",
+  "personality": "7 Dark-First Utility with gaming fusion",
+  "personality_one_liner": "A dark, high-octane sci-fi operational dashboard blending neon cosmic energy, sharp slanted armoury panels, and tactical layout for premium landscape gaming.",
+  "color": {
+    "surface": "#0D0614",
+    "onSurface": "#FFFFFF",
+    "surfaceSecondary": "#1A0D26",
+    "onSurfaceSecondary": "#E6E1EE",
+    "surfaceTertiary": "#261338",
+    "onSurfaceTertiary": "#DBCDEB",
+    "surfaceInverse": "#EAE4F2",
+    "onSurfaceInverse": "#0D0614",
+    "brand": "#E6007A",
+    "onBrand": "#FFFFFF",
+    "brandPrimary": "#00F0FF",
+    "onBrandPrimary": "#001A1C",
+    "brandSecondary": "#FFB700",
+    "onBrandSecondary": "#332400",
+    "brandTertiary": "#9D00FF",
+    "onBrandTertiary": "#FFFFFF",
+    "success": "#00FF66",
+    "onSuccess": "#00260F",
+    "warning": "#FFB700",
+    "onWarning": "#332400",
+    "error": "#FF003C",
+    "onError": "#33000C",
+    "info": "#00F0FF",
+    "onInfo": "#001A1C",
+    "border": "#3A1D54",
+    "borderStrong": "#00F0FF",
+    "divider": "#261338",
+    "muted": "#8D7B9E"
+  },
+  "typography": {
+    "displayFontFamily": "Rajdhani",
+    "textFontFamily": "Chivo",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Respect the landscape aspect ratio. Left/right safe areas are critical. Minimize vertical gaps to preserve real estate. Keep core actions pinned to thumb zones.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": "0",
+  "navigation": "stack_only",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": true,
+    "do's": [
+      "Use heavily tinted, glassmorphic panels for tactical armoury menus over cinematic background imagery.",
+      "Apply glassmorphism to the top resource bar and the HUD elements during gameplay."
+    ],
+    "dont's": [
+      "Do not blur core gameplay actions or primary action buttons.",
+      "Avoid stacking more than two glass surfaces; tactical clarity is paramount."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Auth",
+      "purpose": "A cinematic gateway into the Doomsday universe introducing Titan Prime.",
+      "states": {
+        "loading": "Glowing cyan energy core spinner",
+        "empty": "N/A",
+        "error": "Error toast with retry prompt"
+      },
+      "layout": "Landscape split. Left 40%: Glassmorphic login/register form panel anchored to the left safe edge. Right 60%: Unobstructed hero shot of Titan Prime overlooking the neon sunset city."
+    },
+    {
+      "name": "Home Dashboard",
+      "purpose": "The main tactical command center tracking resources and campaign progress.",
+      "states": {
+        "loading": "Staggered skeleton loading of menu panels",
+        "empty": "N/A",
+        "error": "Failed to load profile data; retry button over empty armoury"
+      },
+      "layout": "Top edge: Fixed resource bar (Profile Level, Energy, Coins). Left rail: Compact navigation column. Center-Right: Large active campaign card showcasing Mission 01 with a high-contrast 'Play' button in the bottom right corner."
+    },
+    {
+      "name": "Mission Select",
+      "purpose": "Allows players to pick a stage in Mission 01: The First Invasion.",
+      "states": {
+        "loading": "Loading 4 stage cards sequentially",
+        "empty": "No missions unlocked error state",
+        "error": "Unable to fetch mission status"
+      },
+      "layout": "Horizontal scrolling list or 2x2 grid of stage cards (City Defense, Alien Attack, Mini-Boss, Final Boss). Unlocked cards feature glowing cyan borders; locked cards are dimmed with a red/muted lock icon overlay."
+    },
+    {
+      "name": "Wallet",
+      "purpose": "Track in-game gold and recent coin transactions.",
+      "states": {
+        "loading": "Loading ledger history",
+        "empty": "A stylized empty safe illustration indicating 'No transactions yet.'",
+        "error": "Unable to load wallet data"
+      },
+      "layout": "Left column: Large balance readout with a glowing gold coin macro image. Right column: Scrollable list of transaction history (Earned from stages, spent on upgrades)."
+    },
+    {
+      "name": "Game HUD (Phaser 3 WebView wrapper)",
+      "purpose": "The tactical heads-up display overlaying the Phaser 3 action.",
+      "states": {
+        "loading": "Black screen with central glowing title text loading the engine",
+        "empty": "N/A",
+        "error": "Lost connection or engine crash fallback overlay"
+      },
+      "layout": "Absolute positioned layout matching landscape thumbs. Top-left: Health and Energy bars. Top-right: Pause/Settings. Bottom-left: Virtual Joystick. Bottom-right: Attack, Heavy, Jump, Special, and Dodge action buttons configured ergonomically."
+    }
+  ],
+  "images": {
+    "hero_titan_prime": {
+      "url": "https://images.pexels.com/photos/20486250/pexels-photo-20486250.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "alt": "Futuristic robot dressed in sci-fi armor illuminated by vibrant neon lights"
+    },
+    "metro_city_sunset": {
+      "url": "https://images.unsplash.com/photo-1747499967281-c0c5eec9933c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTJ8MHwxfHNlYXJjaHwxfHxmdXR1cmlzdGljJTIwbmVvbiUyMGNpdHklMjBuaWdodCUyMHNreWxpbmV8ZW58MHx8fHwxNzk1NTM5MTE5fDA&ixlib=rb-4.1.0&q=85",
+      "alt": "Illuminated skyscrapers light up the city at night with neon tones"
+    },
+    "alien_invader_boss": {
+      "url": "https://images.pexels.com/photos/34222354/pexels-photo-34222354.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "alt": "Close-up of a metallic robot showcasing intricate mechanical details in a dark setting"
+    },
+    "gold_coin_icon": {
+      "url": "https://images.unsplash.com/photo-1624365168012-7ed139887755?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjh8MHwxfHNlYXJjaHwxfHxnb2xkJTIwY29pbiUyMG1hY3JvfGVufDB8fHx8MTc5NTUzOTExOXww&ixlib=rb-4.1.0&q=85",
+      "alt": "Silver and gold round coins on dark background"
+    }
+  },
+  "haptics": {
+    "action_button_press": "impactLight",
+    "heavy_attack_commit": "impactMedium",
+    "special_move_commit": "impactHeavy",
+    "navigation_tab_press": "selection",
+    "stage_unlock": "notificationSuccess",
+    "damage_taken": "notificationError"
+  },
+  "instructions_to_main_agent": [
+    "FORCE LANDSCAPE: Ensure `expo-screen-orientation` is configured strictly for landscape across the entire app.",
+    "COLOR COMPLIANCE: The user explicitly requested 'purple', 'magenta', 'blue', and 'neon' in the brief. The ban on blues and purples is lifted as per the explicit word allowance rule. Implement the deep purple/void and bright cyan/magenta theme as specified.",
+    "WEBVIEW INTEGRATION: The game runs in a Phaser 3 WebView. Ensure that React Native HUD elements (health bars, joysticks, buttons) either overlay the WebView using absolute positioning with `pointerEvents`, OR the HUD is fully managed inside Phaser (check scope requirements with dev, but styling tokens apply to React Native wrappers).",
+    "SLANTED UI: To achieve the 'slanted panels' aesthetic from the brief, use Skia or careful CSS transform (skewX) for armoury menus where applicable, balancing with standard flexbox constraints.",
+    "THUMB ZONES: Landscape ergonomics are entirely different. Top edge is for passive reading (bars), bottom-left and bottom-right corners are critical thumb zones for interactions and navigation.",
+    "FONTS: Use Rajdhani for display titles (stages, headings, counters) and Chivo for clean descriptive text. Load via `expo-font`."
+  ]
+}

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>LEGENDS: DOOMSDAY – The First Invasion</title>
+<style>
+  @font-face { font-family: 'Rajdhani'; src: url('assets/Rajdhani-Bold.ttf') format('truetype'); font-weight: 700; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0D0614;
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+  #game { position: fixed; inset: 0; }
+  #game canvas { touch-action: none; }
+  #err { display: none; position: fixed; inset: 0; color: #fff; font-family: sans-serif; background: #0D0614; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="err"></div>
+<script>
+  window.onerror = function (m) {
+    var e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = 'Engine error: ' + m;
+    try { var s = JSON.stringify({ __ld: 1, type: 'error', message: String(m) });
+      if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(s); else if (window.parent !== window) window.parent.postMessage(s, '*'); } catch (_) {}
+  };
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+</script>
+<script src="phaser.min.js"></script>
+<script src="art.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
