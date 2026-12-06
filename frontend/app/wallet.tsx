@@ -37,7 +37,7 @@ export default function Wallet() {
               data={q.data!.transactions}
               keyExtractor={(t) => t.id}
               contentContainerStyle={{ paddingBottom: insets.bottom + spacing.lg, gap: spacing.sm }}
-              refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => q.refetch()} tintColor={colors.brandPrimary} />}
+              refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={colors.brandPrimary} />}
               ListEmptyComponent={<View style={s.empty}><Icon name="safe" size={42} color={colors.muted} /><Text style={s.hint}>No transactions yet. Play Mission 01 to earn coins.</Text></View>}
               renderItem={({ item }) => (
                 <View style={s.tx} testID={`wallet-tx-${item.id}`}>

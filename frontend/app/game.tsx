@@ -30,9 +30,13 @@ export default function Game() {
     } catch (e: any) {
       setError(e.message ?? "Could not start mission");
     }
-  }, [user?.coins, sound]);
+  }, [user, sound]);
 
-  const exit = useCallback(() => { refresh(); router.canGoBack() ? router.back() : router.replace("/home"); }, [refresh, router]);
+  const exit = useCallback(() => {
+    void refresh();
+    if (router.canGoBack()) router.back();
+    else router.replace("/home");
+  }, [refresh, router]);
 
   const onMessage = useCallback(async (m: GameMsg) => {
     switch (m.type) {

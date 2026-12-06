@@ -19,14 +19,28 @@ export abstract class StorageBase {
   protected retrieve<Fallback extends StorageItemValue>(
     raw: string | null,
     fallback: Fallback,
+    key: StorageItemKey,
   ): Fallback | null {
     if (raw === null) return fallback;
     try {
       return JSON.parse(raw) as Fallback;
     } catch (e) {
-      this.warn("retrieve", "parse error", e);
+      this.warn("retrieve", key, e);
       return fallback;
     }
+  }
+
+  protected serialize<Value extends StorageItemValue>(
+    key: StorageItemKey,
+    value: Value,
+    operation: "setItem" | "secureSet",
+  ): string | null {
+    const raw = JSON.stringify(value);
+    if (typeof raw !== "string") {
+      this.warn(operation, key, new TypeError("Storage value is not JSON-serializable"));
+      return null;
+    }
+    return raw;
   }
 
   abstract getItem<Fallback extends StorageItemValue>(

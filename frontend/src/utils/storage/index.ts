@@ -8,7 +8,7 @@
 // Namespaces: general KV -> getItem/setItem/removeItem (AsyncStorage);
 //             tokens/secrets -> secureGet/secureSet/secureRemove (Keychain).
 // Values are auto JSON-serialized (string|number|boolean|null) in this implementation — never JSON.stringify/parse yourself.
-// Helpers NEVER throw: a miss returns `fallback`, a failed write returns `false` (failures are SILENT).
+// Helpers NEVER throw: a miss returns `fallback`, a failed write returns `false` and logs the failure.
 // 
 // Use async/await for all storage operations.
 //
@@ -36,7 +36,7 @@ export class Storage extends StorageBase {
   ): Promise<Fallback | null> {
     try {
       const raw = await AsyncStorage.getItem(key);
-      return this.retrieve(raw, fallback);
+      return this.retrieve(raw, fallback, key);
     } catch (e) {
       this.warn("getItem", key, e);
       return fallback;
@@ -75,7 +75,7 @@ export class Storage extends StorageBase {
   ): Promise<Fallback | null> {
     try {
       const raw = await SecureStore.getItemAsync(key);
-      return this.retrieve(raw, fallback);
+      return this.retrieve(raw, fallback, key);
     } catch (e) {
       this.warn("secureGet", key, e);
       return fallback;
@@ -87,7 +87,9 @@ export class Storage extends StorageBase {
     value: Value,
   ): Promise<boolean> {
     try {
-      await SecureStore.setItemAsync(key, JSON.stringify(value));
+      const raw = this.serialize(key, value, "secureSet");
+      if (raw === null) return false;
+      await SecureStore.setItemAsync(key, raw);
       return true;
     } catch (e) {
       this.warn("secureSet", key, e);

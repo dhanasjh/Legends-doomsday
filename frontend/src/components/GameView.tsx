@@ -10,13 +10,13 @@ type Props = { uri: string; onMessage: (m: GameMsg) => void; onLoadError: (e: st
 
 /** Native host: Phaser game inside a WebView. Messages go in via injectJavaScript, out via postMessage. */
 export const GameView = forwardRef<GameHandle, Props>(function GameView({ uri, onMessage, onLoadError }, ref) {
-  const wv = useRef<WebView>(null);
+  const wv = useRef<WebView<unknown>>(null);
   useImperativeHandle(ref, () => ({
     post: (m) => wv.current?.injectJavaScript(`window.__ldRecv && window.__ldRecv(${JSON.stringify({ ...m, __ld: 1 })});true;`),
     reload: () => wv.current?.reload(),
   }));
   return (
-    <WebView
+    <WebView<unknown>
       ref={wv}
       testID="game-webview"
       source={{ uri }}

@@ -18,7 +18,7 @@ export class Storage extends StorageBase {
   ): Promise<Fallback | null> {
     try {
       const raw = await AsyncStorage.getItem(key);
-      return this.retrieve(raw, fallback);
+      return this.retrieve(raw, fallback, key);
     } catch (e) {
       this.warn("getItem", key, e);
       return fallback;
@@ -30,7 +30,9 @@ export class Storage extends StorageBase {
     value: Value,
   ): Promise<boolean> {
     try {
-      await AsyncStorage.setItem(key, JSON.stringify(value));
+      const raw = this.serialize(key, value, "setItem");
+      if (raw === null) return false;
+      await AsyncStorage.setItem(key, raw);
       return true;
     } catch (e) {
       this.warn("setItem", key, e);
@@ -60,7 +62,15 @@ export class Storage extends StorageBase {
     key: string,
     value: Value,
   ): Promise<boolean> {
-    return this.setItem(key, value);
+    try {
+      const raw = this.serialize(key, value, "secureSet");
+      if (raw === null) return false;
+      await AsyncStorage.setItem(key, raw);
+      return true;
+    } catch (e) {
+      this.warn("secureSet", key, e);
+      return false;
+    }
   }
 
   async secureRemove(key: string): Promise<boolean> {

@@ -256,61 +256,12 @@ async def grant(user_id: str, amount: int, xp: int, reason: str, ref: str) -> bo
 async def report(run_id: str, data: ReportIn, user: User = Depends(current_user)):
     if not ObjectId.is_valid(run_id):
         raise HTTPException(status_code=404, detail="Run not found")
-    doc = await db.runs.find_one({"_id": ObjectId(run_id), "user_id": user.id})
-    if not doc:
+    if not await db.runs.find_one({"_id": ObjectId(run_id), "user_id": user.id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Run not found")
-    run = Run.from_mongo(doc)
-    if run.finished:
-        raise HTTPException(status_code=409, detail="Run already finished")
-    if data.stage < run.start_stage or data.stage > max(user.unlocked_stage, run.start_stage):
-        raise HTTPException(status_code=400, detail="Invalid stage")
-    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(run.last_report_at)).total_seconds()
-    if data.result != "defeat" and elapsed < MIN_STAGE_SECONDS:
-        raise HTTPException(status_code=400, detail="Stage cleared too fast")
-
-    stage_roster = ROSTER[data.stage]
-    valid = {i for i in data.defeated if i in stage_roster} - set(run.rewarded)
-    # stage clear requires every enemy (not coins) of the stage to be defeated
-    enemies = {k for k, v in stage_roster.items() if v != "coin"}
-    if data.result in ("stage_clear", "victory") and not enemies <= (valid | set(run.rewarded)):
-        raise HTTPException(status_code=400, detail="Not all enemies defeated")
-    if data.result == "victory" and data.stage != 4:
-        raise HTTPException(status_code=400, detail="Victory only after the final boss")
-
-    new_ids = sorted(valid)
-    if new_ids:
-        res = await db.runs.update_one({"_id": run.id and ObjectId(run.id), "rewarded": {"$nin": new_ids}},
-                                       {"$addToSet": {"rewarded": {"$each": new_ids}}})
-        if res.modified_count == 0:
-            new_ids = []
-    coins = sum(REWARD[stage_roster[i]][0] for i in new_ids)
-    xp = sum(REWARD[stage_roster[i]][1] for i in new_ids)
-    breakdown = {k: sum(1 for i in new_ids if stage_roster[i] == k) for k in REWARD}
-    if not await grant(user.id, coins, xp, f"Stage {data.stage} – {STAGE_NAMES[data.stage]}",
-                       f"run:{run.id}:s{data.stage}:{','.join(new_ids)}"):
-        coins = xp = 0
-
-    upd: dict = {"$set": {"last_report_at": now_iso()}}
-    if data.result in ("stage_clear", "victory"):
-        upd["$addToSet"] = {"cleared_stages": data.stage}
-        nxt = min(data.stage + 1, 4)
-        await db.users.update_one({"_id": ObjectId(user.id), "unlocked_stage": {"$lt": nxt}}, {"$set": {"unlocked_stage": nxt}})
-    if data.result == "victory":
-        upd["$set"]["finished"] = True
-    await db.runs.update_one({"_id": ObjectId(run.id)}, upd)
-
-    bonus_coins = bonus_xp = 0
-    first_clear = False
-    if data.result == "victory":
-        res = await db.users.update_one({"_id": ObjectId(user.id), "missions_completed": {"$ne": MISSION_ID}},
-                                        {"$addToSet": {"missions_completed": MISSION_ID}})
-        if res.modified_count == 1 and await grant(user.id, COMPLETION_COINS, COMPLETION_XP,
-                                                   "Mission complete – The First Invasion", f"mission:{user.id}:{MISSION_ID}"):
-            bonus_coins, bonus_xp, first_clear = COMPLETION_COINS, COMPLETION_XP, True
-
-    fresh = User.from_mongo(await db.users.find_one({"_id": ObjectId(user.id)}))
-    return {"coins_earned": coins + bonus_coins, "xp_earned": xp + bonus_xp, "completion_bonus": bonus_coins,
-            "first_clear": first_clear, "breakdown": breakdown, "profile": public_profile(fresh)}
+    raise HTTPException(
+        status_code=503,
+        detail="Mission reports are disabled until gameplay results can be verified server-side.",
+    )
 
 
 @api.get("/wallet")
