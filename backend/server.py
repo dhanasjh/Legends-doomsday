@@ -1,9 +1,15 @@
+"""LEGENDS: DOOMSDAY API (FastAPI + MongoDB).
+
+Server-authoritative progression: the game reports what happened, `game_rules` decides what it is
+worth. Every coin movement is a ledger row with a unique `ref`, so retries never pay twice.
+"""
 import asyncio
 import logging
 import os
-import uuid
+import time
+from collections import defaultdict, deque
 from contextlib import suppress
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, List, Literal, Optional
 
@@ -11,14 +17,16 @@ import bcrypt
 import jwt
 from bson import ObjectId
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field
-from pymongo import ASCENDING, DESCENDING, IndexModel
+from pydantic import BaseModel, EmailStr, Field
+from pymongo import ASCENDING, DESCENDING, IndexModel, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from starlette.middleware.cors import CORSMiddleware
+
+import game_rules as R
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -26,13 +34,17 @@ load_dotenv(ROOT_DIR / ".env")
 client = AsyncIOMotorClient(os.environ["MONGO_URL"])
 db = client[os.environ["DB_NAME"]]
 JWT_SECRET = os.environ["JWT_SECRET"]
-TOKEN_DAYS = 7
+TOKEN_DAYS = 30
+log = logging.getLogger("doomsday")
+if len(JWT_SECRET) < 32:
+    log.warning("JWT_SECRET is shorter than 32 characters; use a long random value in production.")
 
 INDEXES: dict[str, list[IndexModel]] = {
     "users": [IndexModel([("email", ASCENDING)], name="email", unique=True)],
     "runs": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
     "transactions": [
         IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"),
+        IndexModel([("user_id", ASCENDING), ("kind", ASCENDING), ("day", ASCENDING)], name="user_kind_day"),
         IndexModel([("ref", ASCENDING)], name="ref", unique=True),
     ],
 }
@@ -43,102 +55,132 @@ async def ensure_indexes() -> None:
         for model in models:
             try:
                 await db[collection].create_indexes([model])
-            except Exception as exc:
-                logging.getLogger(__name__).error("ensure_indexes(%s): %s", collection, exc)
+            except Exception as exc:  # pragma: no cover - logged, not fatal
+                log.error("ensure_indexes(%s): %s", collection, exc)
 
 
-# ---------------------------------------------------------------- models
-PyObjectId = Annotated[str, BeforeValidator(lambda v: str(v) if isinstance(v, ObjectId) else v)]
-
-
-class BaseDocument(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-    id: Optional[PyObjectId] = Field(default=None, alias="_id")
-
-    @classmethod
-    def from_mongo(cls, doc: dict):
-        return cls.model_validate(doc)
-
-    def to_mongo(self) -> dict:
-        data = self.model_dump(by_alias=True, exclude={"id"})
-        if self.id:
-            data["_id"] = ObjectId(self.id)
-        return data
-
-
-class User(BaseDocument):
-    email: str
-    name: str
-    password_hash: str
-    coins: int = 0
-    xp: int = 0
-    unlocked_stage: int = 1
-    missions_completed: List[str] = []
-    runs_played: int = 0
-    created_at: str
-
-
-class Run(BaseDocument):
-    user_id: str
-    mission_id: str
-    start_stage: int
-    rewarded: List[str] = []
-    cleared_stages: List[int] = []
-    finished: bool = False
-    created_at: str
-    last_report_at: str
-
-
-class Transaction(BaseDocument):
-    user_id: str
-    amount: int
-    reason: str
-    ref: str
-    created_at: str
-
-
-# --------------------------------------------------- mission definition (authoritative)
-MISSION_ID = "m01"
-REWARD = {"normal": (5, 10), "elite": (15, 25), "miniboss": (50, 120), "boss": (100, 250), "coin": (2, 0)}
-COMPLETION_COINS, COMPLETION_XP = 50, 150
-ROSTER: dict[int, dict[str, str]] = {
-    1: {**{f"s1-n{i}": "normal" for i in range(1, 6)}, **{f"s1-c{i}": "coin" for i in range(1, 9)}},
-    2: {**{f"s2-n{i}": "normal" for i in range(1, 6)}, **{f"s2-e{i}": "elite" for i in range(1, 3)},
-        **{f"s2-c{i}": "coin" for i in range(1, 9)}},
-    3: {"s3-mb": "miniboss", **{f"s3-c{i}": "coin" for i in range(1, 5)}},
-    4: {"s4-boss": "boss"},
-}
-STAGE_NAMES = {1: "City Defense", 2: "Alien Attack", 3: "Mini-Boss: Commander Vexar", 4: "Final Boss: The Ravager"}
-MIN_STAGE_SECONDS = 8
-
-
-def level_for(xp: int) -> dict:
-    level = xp // 500 + 1
-    return {"level": level, "xp_in_level": xp % 500, "xp_per_level": 500}
+# ----------------------------------------------------------------------------- helpers
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return utcnow().isoformat()
 
 
-def public_profile(u: User) -> dict:
+def today() -> date:
+    return utcnow().date()
+
+
+def parse_iso(s: str) -> datetime:
+    d = datetime.fromisoformat(s)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def oid(s: str) -> ObjectId:
+    if not ObjectId.is_valid(s):
+        raise HTTPException(status_code=404, detail="Not found")
+    return ObjectId(s)
+
+
+def owned_suits(u: dict) -> set[str]:
+    return set(u.get("suits_owned") or []) | {"classic"}
+
+
+def public_profile(u: dict) -> dict:
+    suit = R.SUIT_BY_ID.get(u.get("suit") or "classic", R.SUIT_BY_ID["classic"])
+    xp = int(u.get("xp", 0))
+    daily = R.daily_state(int(u.get("daily_claims", 0)), u.get("daily_last"), today())
     return {
-        "id": u.id, "email": u.email, "name": u.name, "coins": u.coins, "xp": u.xp, **level_for(u.xp),
-        "unlocked_stage": u.unlocked_stage, "mission_completed": MISSION_ID in u.missions_completed,
-        "runs_played": u.runs_played, "hero": {"id": "titan_prime", "name": "Titan Prime", "power": 100, "energy": 100},
+        "id": str(u["_id"]), "email": u["email"], "name": u["name"],
+        "coins": int(u.get("coins", 0)), "xp": xp, **R.level_for(xp),
+        "unlocked_stage": int(u.get("unlocked_stage", 1)),
+        "mission_completed": R.MISSION_ID in (u.get("missions_completed") or []),
+        "runs_played": int(u.get("runs_played", 0)),
+        "hero": {"id": "titan_prime", "name": "Titan Prime", "power": 100, "energy": 100},
+        "suit": suit.id, "suit_name": suit.name, "suit_palette": suit.palette,
+        "suits_owned": sorted(owned_suits(u)),
+        "stage_stars": {str(k): int(v) for k, v in (u.get("stage_stars") or {}).items()},
+        "best_wave": int(u.get("best_wave", 0)),
+        "kills_total": int(u.get("kills_total", 0)),
+        "achievements": sorted(u.get("achievements") or []),
+        "daily_available": daily["available"],
+        "settings": u.get("settings") or {},
     }
 
 
-# ----------------------------------------------------------------- auth
+async def load_user(user_id: str) -> dict:
+    doc = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not doc:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    return doc
+
+
+async def grant(user_id: str, coins: int, xp: int, reason: str, ref: str, kind: str) -> bool:
+    """Ledger row first (unique ref) so a retried request can never pay twice."""
+    if coins == 0 and xp == 0:
+        return True
+    try:
+        await db.transactions.insert_one({
+            "user_id": user_id, "amount": coins, "xp": xp, "reason": reason, "ref": ref, "kind": kind,
+            "day": today().isoformat(), "created_at": now_iso(),
+        })
+    except DuplicateKeyError:
+        return False
+    await db.users.update_one({"_id": ObjectId(user_id)}, {"$inc": {"coins": coins, "xp": xp}})
+    return True
+
+
+async def gameplay_coins_today(user_id: str) -> int:
+    rows = await db.transactions.aggregate([
+        {"$match": {"user_id": user_id, "kind": "gameplay", "day": today().isoformat()}},
+        {"$group": {"_id": None, "sum": {"$sum": "$amount"}}},
+    ]).to_list(1)
+    return int(rows[0]["sum"]) if rows else 0
+
+
+async def cap_coins(user_id: str, coins: int) -> tuple[int, bool]:
+    room = max(0, R.DAILY_GAMEPLAY_COIN_CAP - await gameplay_coins_today(user_id))
+    return min(coins, room), coins > room
+
+
+async def settle(user_id: str, xp_before: int) -> dict:
+    """Level-up bonuses and newly earned achievements. Returns what changed (for celebration UI)."""
+    level_ups: list[int] = []
+    new_ach: list[dict] = []
+    for _ in range(4):  # achievements can unlock suits, which can unlock achievements
+        u = await load_user(user_id)
+        before = R.level_for(xp_before)["level"]
+        after = R.level_for(int(u.get("xp", 0)))["level"]
+        for lvl in range(before + 1, after + 1):
+            if await grant(user_id, R.LEVEL_UP_COINS * lvl, 0, f"Level {lvl} reached", f"level:{user_id}:{lvl}", "level"):
+                level_ups.append(lvl)
+        xp_before = int(u.get("xp", 0))
+        fresh = R.earned_achievements(u) - set(u.get("achievements") or [])
+        if not fresh:
+            break
+        for aid in sorted(fresh):
+            a = R.ACH_BY_ID[aid]
+            upd: dict = {"$addToSet": {"achievements": aid}}
+            suit = next((s for s in R.SUITS if s.unlock == aid), None)
+            if suit:
+                upd["$addToSet"] = {"achievements": aid, "suits_owned": suit.id}
+            await db.users.update_one({"_id": ObjectId(user_id)}, upd)
+            if await grant(user_id, a.coins, 0, f"Achievement: {a.name}", f"ach:{user_id}:{aid}", "achievement"):
+                new_ach.append({"id": aid, "name": a.name, "coins": a.coins, "unlocks_suit": suit.id if suit else None})
+    return {"level_ups": level_ups, "new_achievements": new_ach}
+
+
+# ----------------------------------------------------------------------------- auth
 bearer = HTTPBearer(auto_error=False)
 
 
 def make_token(user_id: str) -> str:
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     return jwt.encode({"sub": user_id, "iat": now, "exp": now + timedelta(days=TOKEN_DAYS)}, JWT_SECRET, algorithm="HS256")
 
 
-async def current_user(creds: Annotated[Optional[HTTPAuthorizationCredentials], Depends(bearer)]) -> User:
+async def current_user(creds: Annotated[Optional[HTTPAuthorizationCredentials], Depends(bearer)]) -> dict:
     err = HTTPException(status_code=401, detail="Invalid or expired session")
     if not creds:
         raise err
@@ -151,7 +193,7 @@ async def current_user(creds: Annotated[Optional[HTTPAuthorizationCredentials], 
     doc = await db.users.find_one({"_id": ObjectId(sub)})
     if not doc:
         raise err
-    return User.from_mongo(doc)
+    return doc
 
 
 class RegisterIn(BaseModel):
@@ -163,6 +205,28 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+
+
+class DeleteIn(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+# Simple in-process brute-force guard: N failed logins per (ip, email) per window.
+_FAILS: dict[str, deque] = defaultdict(deque)
+FAIL_LIMIT, FAIL_WINDOW = 8, 600
+
+
+def _throttle_key(request: Request, email: str) -> str:
+    ip = request.client.host if request.client else "?"
+    return f"{ip}|{email.lower()}"
+
+
+def _check_throttle(key: str) -> None:
+    q, now = _FAILS[key], time.monotonic()
+    while q and now - q[0] > FAIL_WINDOW:
+        q.popleft()
+    if len(q) >= FAIL_LIMIT:
+        raise HTTPException(status_code=429, detail="Too many attempts. Please wait a few minutes and try again.")
 
 
 app = FastAPI(title="Legends: Doomsday API")
@@ -179,42 +243,68 @@ api = APIRouter(prefix="/api")
 
 @api.get("/")
 async def root():
-    return {"message": "LEGENDS: DOOMSDAY API"}
+    return {"message": "LEGENDS: DOOMSDAY API", "version": "1.1.0"}
 
 
 @api.post("/auth/register")
 async def register(data: RegisterIn):
-    user = User(email=data.email.lower(), name=data.name.strip(), created_at=now_iso(),
-                password_hash=bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode())
+    doc = {
+        "email": data.email.lower(), "name": data.name.strip(), "created_at": now_iso(),
+        "password_hash": bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode(),
+        "coins": 0, "xp": 0, "unlocked_stage": 1, "missions_completed": [], "runs_played": 0,
+        "suit": "classic", "suits_owned": ["classic"], "stage_stars": {}, "best_wave": 0, "kills_total": 0,
+        "achievements": [], "daily_claims": 0, "daily_last": None,
+    }
     try:
-        res = await db.users.insert_one(user.to_mongo())
+        res = await db.users.insert_one(doc)
     except DuplicateKeyError:
         raise HTTPException(status_code=409, detail="Email already registered")
-    user.id = str(res.inserted_id)
-    return {"access_token": make_token(user.id), "user": public_profile(user)}
+    doc["_id"] = res.inserted_id
+    return {"access_token": make_token(str(res.inserted_id)), "user": public_profile(doc)}
 
 
 @api.post("/auth/login")
-async def login(data: LoginIn):
+async def login(data: LoginIn, request: Request):
+    key = _throttle_key(request, data.email)
+    _check_throttle(key)
     doc = await db.users.find_one({"email": data.email.lower()})
     if not doc or not bcrypt.checkpw(data.password.encode(), doc["password_hash"].encode()):
+        _FAILS[key].append(time.monotonic())
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    user = User.from_mongo(doc)
-    return {"access_token": make_token(user.id), "user": public_profile(user)}
+    _FAILS.pop(key, None)
+    return {"access_token": make_token(str(doc["_id"])), "user": public_profile(doc)}
 
 
 @api.get("/auth/me")
-async def me(user: User = Depends(current_user)):
+async def me(user: dict = Depends(current_user)):
     return public_profile(user)
 
 
-# --------------------------------------------------------------- mission
+@api.post("/auth/delete")
+async def delete_account(data: DeleteIn, user: dict = Depends(current_user)):
+    """Permanently delete the account and all associated game data (Play Store requirement)."""
+    if not bcrypt.checkpw(data.password.encode(), user["password_hash"].encode()):
+        raise HTTPException(status_code=403, detail="Password is incorrect")
+    uid = str(user["_id"])
+    await db.runs.delete_many({"user_id": uid})
+    await db.transactions.delete_many({"user_id": uid})
+    await db.users.delete_one({"_id": user["_id"]})
+    return {"deleted": True}
+
+
+# ----------------------------------------------------------------------------- mission
 @api.get("/missions")
-async def missions(user: User = Depends(current_user)):
+async def missions(user: dict = Depends(current_user)):
+    p = public_profile(user)
     return {
-        "mission_id": MISSION_ID, "title": "The First Invasion", "completed": MISSION_ID in user.missions_completed,
-        "stages": [{"stage": s, "name": STAGE_NAMES[s], "unlocked": s <= user.unlocked_stage,
-                    "cleared": s < user.unlocked_stage or MISSION_ID in user.missions_completed} for s in range(1, 5)],
+        "mission_id": R.MISSION_ID, "title": "The First Invasion", "completed": p["mission_completed"],
+        "stages": [{
+            "stage": s, "name": R.STAGE_NAMES[s], "unlocked": s <= p["unlocked_stage"],
+            "cleared": s < p["unlocked_stage"] or p["mission_completed"],
+            "stars": p["stage_stars"].get(str(s), 0),
+            "par_seconds": R.STAR_PAR[s][0], "par_hits": R.STAR_PAR[s][1],
+        } for s in range(1, 5)],
+        "best_wave": p["best_wave"],
     }
 
 
@@ -223,59 +313,237 @@ class StartIn(BaseModel):
 
 
 @api.post("/runs/start")
-async def start_run(data: StartIn, user: User = Depends(current_user)):
-    if data.stage > user.unlocked_stage:
+async def start_run(data: StartIn, user: dict = Depends(current_user)):
+    if data.stage > int(user.get("unlocked_stage", 1)) and R.MISSION_ID not in (user.get("missions_completed") or []):
         raise HTTPException(status_code=403, detail="Stage locked")
     t = now_iso()
-    run = Run(user_id=user.id, mission_id=MISSION_ID, start_stage=data.stage, created_at=t, last_report_at=t)
-    res = await db.runs.insert_one(run.to_mongo())
-    await db.users.update_one({"_id": ObjectId(user.id)}, {"$inc": {"runs_played": 1}})
-    return {"run_id": str(res.inserted_id), "start_stage": data.stage, "mission_id": MISSION_ID}
+    res = await db.runs.insert_one({
+        "user_id": str(user["_id"]), "mode": "mission", "mission_id": R.MISSION_ID, "start_stage": data.stage,
+        "next_stage": data.stage, "budget": 0.0, "reports": {}, "finished": False, "created_at": t, "last_report_at": t,
+    })
+    await db.users.update_one({"_id": user["_id"]}, {"$inc": {"runs_played": 1}})
+    return {"run_id": str(res.inserted_id), "start_stage": data.stage, "mission_id": R.MISSION_ID}
+
+
+class StatsIn(BaseModel):
+    time_s: float = Field(default=0, ge=0, le=36000)
+    hits_taken: int = Field(default=0, ge=0, le=9999)
 
 
 class ReportIn(BaseModel):
     stage: int = Field(ge=1, le=4)
     result: Literal["stage_clear", "defeat", "victory"]
     defeated: List[str] = Field(default_factory=list, max_length=60)
-
-
-async def grant(user_id: str, amount: int, xp: int, reason: str, ref: str) -> bool:
-    """Write the ledger row first (unique ref) so a retried request can never pay twice."""
-    if amount <= 0 and xp <= 0:
-        return True
-    try:
-        await db.transactions.insert_one(Transaction(user_id=user_id, amount=amount, reason=reason, ref=ref,
-                                                     created_at=now_iso()).to_mongo())
-    except DuplicateKeyError:
-        return False
-    await db.users.update_one({"_id": ObjectId(user_id)}, {"$inc": {"coins": amount, "xp": xp}})
-    return True
+    stats: StatsIn = Field(default_factory=StatsIn)
 
 
 @api.post("/runs/{run_id}/report")
-async def report(run_id: str, data: ReportIn, user: User = Depends(current_user)):
-    if not ObjectId.is_valid(run_id):
+async def report(run_id: str, data: ReportIn, user: dict = Depends(current_user)):
+    uid = str(user["_id"])
+    run = await db.runs.find_one({"_id": oid(run_id), "user_id": uid, "mode": "mission"})
+    if not run:
         raise HTTPException(status_code=404, detail="Run not found")
-    if not await db.runs.find_one({"_id": ObjectId(run_id), "user_id": user.id}, {"_id": 1}):
-        raise HTTPException(status_code=404, detail="Run not found")
-    raise HTTPException(
-        status_code=503,
-        detail="Mission reports are disabled until gameplay results can be verified server-side.",
+    key = str(data.stage)
+    if key in (run.get("reports") or {}):  # idempotent retry of an accepted report
+        stored = dict(run["reports"][key])
+        stored["profile"] = public_profile(await load_user(uid))
+        stored["replayed"] = True
+        return stored
+    if run.get("finished"):
+        raise HTTPException(status_code=409, detail="This run has already ended")
+    if data.stage != run["next_stage"]:
+        raise HTTPException(status_code=409, detail=f"Expected a report for stage {run['next_stage']}")
+    cleared = data.result != "defeat"
+    if data.stage == 4 and data.result == "stage_clear":
+        raise HTTPException(status_code=422, detail="Stage 4 ends with victory")
+    if data.stage != 4 and data.result == "victory":
+        raise HTTPException(status_code=422, detail="Victory is only possible in stage 4")
+    ids = set(data.defeated)
+    if ids - R.ROSTER[data.stage].keys():
+        raise HTTPException(status_code=422, detail="Report contains unknown targets")
+    if cleared and not R.required_ids(data.stage) <= ids:
+        raise HTTPException(status_code=422, detail="Not every required enemy was defeated")
+    need = R.min_seconds_for(data.stage, ids, cleared)
+    elapsed_total = (utcnow() - parse_iso(run["created_at"])).total_seconds()
+    if elapsed_total + 0.5 < float(run.get("budget", 0)) + need:
+        raise HTTPException(status_code=422, detail="Report arrived faster than the stage can be played")
+
+    # claim this stage atomically: only one concurrent request can move next_stage forward
+    claimed = await db.runs.find_one_and_update(
+        {"_id": run["_id"], "next_stage": data.stage, "finished": False},
+        {"$set": {"next_stage": data.stage + 1, "finished": not cleared or data.stage == 4, "last_report_at": now_iso()},
+         "$inc": {"budget": need}},
+        return_document=ReturnDocument.AFTER,
     )
+    if not claimed:
+        raise HTTPException(status_code=409, detail="Report already processed")
+
+    coins = sum(R.reward_for(data.stage, i)[0] for i in ids)
+    xp = sum(R.reward_for(data.stage, i)[1] for i in ids)
+    coins, capped = await cap_coins(uid, coins)
+    kills = sum(1 for i in ids if R.ROSTER[data.stage][i] != "coin")
+    label = R.STAGE_NAMES[data.stage]
+    reason = f"Stage {data.stage} {'clear' if cleared else 'attempt'} · {label}"
+    xp_before = int(user.get("xp", 0))
+    await grant(uid, coins, xp, reason, f"run:{run_id}:s{data.stage}", "gameplay")
+
+    stars = best = 0
+    first_clear = False
+    bonus = 0
+    upd: dict = {"$inc": {"kills_total": kills}}
+    if cleared:
+        stage_time = max(data.stats.time_s, need)
+        stars = R.stars_for(data.stage, stage_time, data.stats.hits_taken)
+        prev = int((user.get("stage_stars") or {}).get(key, 0))
+        best = max(prev, stars)
+        upd["$max"] = {f"stage_stars.{key}": stars, "unlocked_stage": min(4, data.stage + 1)}
+        if data.stage == 4:
+            upd["$addToSet"] = {"missions_completed": R.MISSION_ID}
+    await db.users.update_one({"_id": user["_id"]}, upd)
+    if data.stage == 4 and cleared:
+        first_clear = await grant(uid, R.COMPLETION_COINS, R.COMPLETION_XP, "Mission 01 completion bonus",
+                                  f"complete:{uid}:{R.MISSION_ID}", "bonus")
+        bonus = R.COMPLETION_COINS if first_clear else 0
+    extras = await settle(uid, xp_before)
+    result = {
+        "stage": data.stage, "result": data.result, "coins_earned": coins + bonus, "xp_earned": xp + (R.COMPLETION_XP if first_clear else 0),
+        "capped": capped, "stars": stars, "best_stars": best, "first_clear": first_clear, "completion_bonus": bonus, **extras,
+    }
+    await db.runs.update_one({"_id": run["_id"]}, {"$set": {f"reports.{key}": result}})
+    return {**result, "profile": public_profile(await load_user(uid))}
+
+
+# ----------------------------------------------------------------------------- survival arena
+@api.post("/arena/start")
+async def arena_start(user: dict = Depends(current_user)):
+    if int(user.get("unlocked_stage", 1)) < 2 and R.MISSION_ID not in (user.get("missions_completed") or []):
+        raise HTTPException(status_code=403, detail="Clear Stage 1 to unlock the Survival Arena")
+    res = await db.runs.insert_one({"user_id": str(user["_id"]), "mode": "arena", "finished": False, "created_at": now_iso()})
+    await db.users.update_one({"_id": user["_id"]}, {"$inc": {"runs_played": 1}})
+    return {"run_id": str(res.inserted_id), "best_wave": int(user.get("best_wave", 0))}
+
+
+class ArenaIn(BaseModel):
+    waves: int = Field(ge=0, le=R.ARENA_MAX_WAVES)
+    kills: int = Field(ge=0, le=5000)
+
+
+@api.post("/arena/{run_id}/finish")
+async def arena_finish(run_id: str, data: ArenaIn, user: dict = Depends(current_user)):
+    uid = str(user["_id"])
+    run = await db.runs.find_one({"_id": oid(run_id), "user_id": uid, "mode": "arena"})
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.get("result"):
+        return {**run["result"], "profile": public_profile(await load_user(uid)), "replayed": True}
+    elapsed = (utcnow() - parse_iso(run["created_at"])).total_seconds()
+    problem = R.arena_plausible(data.waves, data.kills, elapsed)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    if not await db.runs.find_one_and_update({"_id": run["_id"], "finished": False}, {"$set": {"finished": True}}):
+        raise HTTPException(status_code=409, detail="Run already finished")
+    coins, capped = await cap_coins(uid, data.waves * R.ARENA_COINS_PER_WAVE)
+    xp = data.waves * R.ARENA_XP_PER_WAVE
+    xp_before = int(user.get("xp", 0))
+    await grant(uid, coins, xp, f"Survival Arena · wave {data.waves}", f"arena:{run_id}", "gameplay")
+    prev_best = int(user.get("best_wave", 0))
+    await db.users.update_one({"_id": user["_id"]}, {"$max": {"best_wave": data.waves}, "$inc": {"kills_total": data.kills}})
+    extras = await settle(uid, xp_before)
+    result = {"waves": data.waves, "coins_earned": coins, "xp_earned": xp, "capped": capped,
+              "new_best": data.waves > prev_best, "best_wave": max(prev_best, data.waves), **extras}
+    await db.runs.update_one({"_id": run["_id"]}, {"$set": {"result": result}})
+    return {**result, "profile": public_profile(await load_user(uid))}
+
+
+# ----------------------------------------------------------------------------- daily supply drop
+@api.get("/daily")
+async def daily(user: dict = Depends(current_user)):
+    return R.daily_state(int(user.get("daily_claims", 0)), user.get("daily_last"), today())
+
+
+@api.post("/daily/claim")
+async def daily_claim(user: dict = Depends(current_user)):
+    uid, d = str(user["_id"]), today().isoformat()
+    st = R.daily_state(int(user.get("daily_claims", 0)), user.get("daily_last"), today())
+    if not st["available"]:
+        raise HTTPException(status_code=409, detail="Today's supply drop is already claimed")
+    # the conditional update is the lock; the ledger ref makes the payout idempotent
+    if not await db.users.find_one_and_update({"_id": user["_id"], "daily_last": user.get("daily_last")},
+                                              {"$set": {"daily_last": d}, "$inc": {"daily_claims": 1}}):
+        raise HTTPException(status_code=409, detail="Today's supply drop is already claimed")
+    xp_before = int(user.get("xp", 0))
+    await grant(uid, st["reward"], 20, f"Daily supply drop · day {st['day']}", f"daily:{uid}:{d}", "daily")
+    extras = await settle(uid, xp_before)
+    return {"coins_earned": st["reward"], "day": st["day"], **extras, "profile": public_profile(await load_user(uid))}
+
+
+# ----------------------------------------------------------------------------- armory (cosmetics only)
+@api.get("/suits")
+async def suits(user: dict = Depends(current_user)):
+    owned = owned_suits(user)
+    return {"equipped": user.get("suit") or "classic", "suits": [{
+        "id": s.id, "name": s.name, "tagline": s.tagline, "price": s.price, "palette": s.palette,
+        "owned": s.id in owned, "unlock": s.unlock,
+        "unlock_name": R.ACH_BY_ID[s.unlock].name if s.unlock else None,
+    } for s in R.SUITS]}
+
+
+@api.post("/suits/{suit_id}/buy")
+async def buy_suit(suit_id: str, user: dict = Depends(current_user)):
+    s = R.SUIT_BY_ID.get(suit_id)
+    if not s:
+        raise HTTPException(status_code=404, detail="Suit not found")
+    if s.price < 0:
+        raise HTTPException(status_code=403, detail=f"Unlock this suit with the '{R.ACH_BY_ID[s.unlock].name}' achievement")
+    if s.id in owned_suits(user):
+        raise HTTPException(status_code=409, detail="You already own this suit")
+    # atomic: only succeeds if the balance covers the price and the suit is not owned yet
+    upd = await db.users.find_one_and_update(
+        {"_id": user["_id"], "coins": {"$gte": s.price}, "suits_owned": {"$ne": s.id}},
+        {"$inc": {"coins": -s.price}, "$addToSet": {"suits_owned": s.id}, "$set": {"suit": s.id}},
+    )
+    if not upd:
+        raise HTTPException(status_code=402, detail="Not enough coins")
+    uid = str(user["_id"])
+    await db.transactions.insert_one({"user_id": uid, "amount": -s.price, "xp": 0, "reason": f"Armory · {s.name} suit",
+                                      "ref": f"suit:{uid}:{s.id}", "kind": "spend", "day": today().isoformat(), "created_at": now_iso()})
+    extras = await settle(uid, int(user.get("xp", 0)))
+    return {**extras, "profile": public_profile(await load_user(uid))}
+
+
+@api.post("/suits/{suit_id}/equip")
+async def equip_suit(suit_id: str, user: dict = Depends(current_user)):
+    if suit_id not in R.SUIT_BY_ID:
+        raise HTTPException(status_code=404, detail="Suit not found")
+    if suit_id not in owned_suits(user):
+        raise HTTPException(status_code=403, detail="You don't own this suit yet")
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"suit": suit_id}})
+    return {"profile": public_profile(await load_user(str(user["_id"])))}
+
+
+# ----------------------------------------------------------------------------- achievements & wallet
+@api.get("/achievements")
+async def achievements(user: dict = Depends(current_user)):
+    have = set(user.get("achievements") or [])
+    return {"achievements": [{"id": a.id, "name": a.name, "desc": a.desc, "coins": a.coins, "icon": a.icon,
+                              "earned": a.id in have} for a in R.ACHIEVEMENTS]}
 
 
 @api.get("/wallet")
-async def wallet(user: User = Depends(current_user)):
-    docs = await db.transactions.find({"user_id": user.id}).sort("created_at", -1).limit(50).to_list(50)
-    txs = [Transaction.from_mongo(d) for d in docs]
-    return {"coins": user.coins, "transactions": [{"id": t.id, "amount": t.amount, "reason": t.reason,
-                                                   "created_at": t.created_at} for t in txs]}
+async def wallet(user: dict = Depends(current_user)):
+    uid = str(user["_id"])
+    docs = await db.transactions.find({"user_id": uid}).sort("created_at", -1).limit(50).to_list(50)
+    return {"coins": int(user.get("coins", 0)),
+            "gameplay_today": await gameplay_coins_today(uid), "gameplay_cap": R.DAILY_GAMEPLAY_COIN_CAP,
+            "transactions": [{"id": str(t["_id"]), "amount": int(t["amount"]), "reason": t["reason"], "kind": t.get("kind", "gameplay"),
+                              "created_at": t["created_at"]} for t in docs]}
 
 
 app.include_router(api)
 app.mount("/api/game", StaticFiles(directory=ROOT_DIR / "static" / "game", html=True), name="game")
 
-app.add_middleware(CORSMiddleware, allow_credentials=False, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_credentials=False, allow_origins=_origins, allow_methods=["*"], allow_headers=["*"])
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
 

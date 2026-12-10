@@ -362,13 +362,35 @@
       c.fillStyle = 'rgba(255,183,0,0.7)'; for (let x = 20; x < w; x += 128) c.fillRect(x, 56, 64, 6);
       c.strokeStyle = 'rgba(0,0,0,0.35)'; c.lineWidth = 2; for (let x = 0; x < w; x += 64) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, 12); c.stroke(); }
     });
+    portrait(scene);
+  }
+
+  const HERO_RATES = { idle: [6, -1], walk: [11, -1], run: [15, -1], jump: [8, 0], djump: [18, 0], fall: [6, -1], land: [14, 0], punch1: [20, 0], punch2: [20, 0], punch3: [16, 0], heavy: [14, 0], blast: [14, 0], hurt: [10, 0], dodge: [14, 0], victory: [5, -1], defeat: [5, 0] };
+  const DEFAULT_HERO = Object.assign({}, PAL.hero);
+  const HEX = /^#[0-9a-fA-F]{6}$/;
+  let currentSuit = JSON.stringify(DEFAULT_HERO);
+  function portrait(scene) {
     canvasTex(scene, 'portrait', 72, 72, (c) => { c.save(); c.translate(32, 120); c.scale(1.6, 1.6); rig(c, { armF: [0.2, 0.3] }, { pal: 'hero', head: 'hero', cape: false }); c.restore(); });
   }
 
   window.Forge = {
+    /* Cosmetic suits: repaint Titan Prime with a server-provided palette (hex colours only). */
+    applySuit(scene, palette) {
+      const next = Object.assign({}, DEFAULT_HERO);
+      if (palette) Object.keys(next).forEach(k => { if (typeof palette[k] === 'string' && HEX.test(palette[k])) next[k] = palette[k]; });
+      const sig = JSON.stringify(next);
+      if (sig === currentSuit) return;
+      currentSuit = sig; PAL.hero = next;
+      const poses = heroPoses();
+      Object.keys(poses).forEach(a => scene.anims.remove('hero_' + a));
+      ['hero', 'portrait'].forEach(k => { if (scene.textures.exists(k)) scene.textures.remove(k); });
+      buildRigSheet(scene, 'hero', 128, 128, 1.0, { pal: 'hero', head: 'hero', cape: true }, poses);
+      anims(scene, 'hero', poses, HERO_RATES);
+      portrait(scene);
+    },
     build(scene, H) {
       const hp = buildRigSheet(scene, 'hero', 128, 128, 1.0, { pal: 'hero', head: 'hero', cape: true }, heroPoses());
-      anims(scene, 'hero', hp, { idle: [6, -1], walk: [11, -1], run: [15, -1], jump: [8, 0], djump: [18, 0], fall: [6, -1], land: [14, 0], punch1: [20, 0], punch2: [20, 0], punch3: [16, 0], heavy: [14, 0], blast: [14, 0], hurt: [10, 0], dodge: [14, 0], victory: [5, -1], defeat: [5, 0] });
+      anims(scene, 'hero', hp, HERO_RATES);
       const gp = gruntPoses();
       buildRigSheet(scene, 'soldier', 128, 128, 0.92, { pal: 'soldier', head: 'grunt' }, gp);
       anims(scene, 'soldier', gp, { idle: [4, -1], walk: [8, -1], attack: [10, 0], shoot: [8, 0], hurt: [6, 0], die: [1, 0] });

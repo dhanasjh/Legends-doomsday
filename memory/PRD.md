@@ -25,3 +25,8 @@ Android-first 2D superhero action game. Current approved milestone: ONE complete
 - P1: Verify on real Android device (Expo Go / build); performance tuning on mid-range devices
 - P1: Ultimate attack, more SFX/music
 - P2 (later phases, need approval): extra heroes, daily rewards, AdMob, RevenueCat store, more chapters, admin dashboard, release AAB
+
+## v1.1.0 Joy Update (2026-12-10)
+- Progression re-enabled under a server-side plausibility contract (`backend/game_rules.py`): sequential stages, roster subsets, server-timed pacing budget, idempotent reports, 2,500/day gameplay coin cap, unique-ref ledger.
+- New: TITAN NOVA ultimate, combo ranks, finisher slow-mo, heal orbs, 3-star stage ratings, Survival Arena (boss every 5 waves), daily supply drop (non-punishing 7-day ladder), 12 trophies, Armory (7 cosmetic suits), level-up coin bonus, procedural synthwave music, difficulty / left-handed / reduced-FX settings, privacy page, account deletion, login throttle.
+- QA hooks only with `?qa=1`. Release notes and remaining launch tasks: `docs/release/V1_1_LAUNCH_NOTES.md`.

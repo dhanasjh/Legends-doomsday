@@ -1,0 +1,216 @@
+"""Pure, database-free game rules for LEGENDS: DOOMSDAY.
+
+Everything that decides rewards, stars, pacing, achievements, daily rewards and cosmetics lives
+here so it can be unit-tested without MongoDB and so the server stays authoritative: the client only
+reports *what happened*; this module decides *what it is worth* and whether it is plausible.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import date
+from typing import Iterable, Optional
+
+MISSION_ID = "m01"
+
+# ----------------------------------------------------------------------------- mission roster
+# reward kind -> (coins, xp)
+REWARD: dict[str, tuple[int, int]] = {
+    "normal": (5, 10), "elite": (15, 25), "miniboss": (50, 120), "boss": (100, 250), "coin": (2, 0),
+}
+COMPLETION_COINS, COMPLETION_XP = 50, 150
+
+ROSTER: dict[int, dict[str, str]] = {
+    1: {**{f"s1-n{i}": "normal" for i in range(1, 6)}, **{f"s1-c{i}": "coin" for i in range(1, 9)}},
+    2: {**{f"s2-n{i}": "normal" for i in range(1, 6)}, **{f"s2-e{i}": "elite" for i in range(1, 3)},
+        **{f"s2-c{i}": "coin" for i in range(1, 9)}},
+    3: {"s3-mb": "miniboss", **{f"s3-c{i}": "coin" for i in range(1, 5)}},
+    4: {"s4-boss": "boss"},
+}
+STAGE_NAMES = {1: "City Defense", 2: "Alien Attack", 3: "Mini-Boss: Commander Vexar", 4: "Final Boss: The Ravager"}
+
+# Server-measured minimum seconds for a legitimate clear of each stage (a fast, skilled player
+# is comfortably above these). LD_PACE_SCALE lets the test-suite shrink them; production uses 1.0.
+STAGE_MIN_SECONDS = {1: 18, 2: 24, 3: 12, 4: 20}
+# Seconds per required kill and per coin, used for partial (defeat) reports.
+SECONDS_PER_KILL, SECONDS_PER_COIN = 2.0, 0.4
+# Star targets per stage: (par seconds, max hits taken).
+STAR_PAR = {1: (100, 3), 2: (140, 5), 3: (80, 4), 4: (130, 5)}
+
+# Gameplay coins (missions + arena) earned per UTC day are capped so no automated loop can farm
+# an unbounded balance. Daily rewards, achievements and level-ups are not counted.
+DAILY_GAMEPLAY_COIN_CAP = 2500
+
+XP_PER_LEVEL = 500
+LEVEL_UP_COINS = 100  # x new level
+
+# ----------------------------------------------------------------------------- survival arena
+ARENA_MIN_SECONDS_PER_WAVE = 7
+ARENA_MAX_KILLS_PER_WAVE = 12
+ARENA_COINS_PER_WAVE, ARENA_XP_PER_WAVE = 12, 25
+ARENA_MAX_WAVES = 200
+
+
+def pace_scale() -> float:
+    try:
+        return max(0.0, float(os.environ.get("LD_PACE_SCALE", "1")))
+    except ValueError:
+        return 1.0
+
+
+def required_ids(stage: int) -> set[str]:
+    return {i for i, k in ROSTER[stage].items() if k != "coin"}
+
+
+def min_seconds_for(stage: int, ids: Iterable[str], cleared: bool) -> float:
+    ids = list(ids)
+    kills = sum(1 for i in ids if ROSTER[stage].get(i) not in (None, "coin"))
+    coins = sum(1 for i in ids if ROSTER[stage].get(i) == "coin")
+    pace = kills * SECONDS_PER_KILL + coins * SECONDS_PER_COIN
+    base = STAGE_MIN_SECONDS[stage] if cleared else 0
+    return max(base, pace) * pace_scale()
+
+
+def reward_for(stage: int, ident: str) -> tuple[int, int]:
+    return REWARD[ROSTER[stage][ident]]
+
+
+def stars_for(stage: int, elapsed_s: float, hits_taken: int) -> int:
+    par_s, par_hits = STAR_PAR[stage]
+    stars = 1
+    if elapsed_s <= par_s:
+        stars += 1
+    if hits_taken <= par_hits:
+        stars += 1
+    return stars
+
+
+def level_for(xp: int) -> dict:
+    level = xp // XP_PER_LEVEL + 1
+    return {"level": level, "xp_in_level": xp % XP_PER_LEVEL, "xp_per_level": XP_PER_LEVEL}
+
+
+def arena_plausible(waves: int, kills: int, elapsed_s: float) -> Optional[str]:
+    if waves < 0 or kills < 0 or waves > ARENA_MAX_WAVES:
+        return "Invalid arena result"
+    if kills > max(1, waves + 1) * ARENA_MAX_KILLS_PER_WAVE:
+        return "Arena result is not plausible"
+    if waves * ARENA_MIN_SECONDS_PER_WAVE * pace_scale() > elapsed_s + 0.5:
+        return "Arena result arrived too quickly"
+    return None
+
+
+# ----------------------------------------------------------------------------- daily rewards
+# A gentle 7-day ladder. Missing a day never resets progress: the next claim simply continues.
+DAILY_LADDER = [50, 75, 100, 125, 150, 200, 300]
+
+
+def daily_state(claims: int, last_claim: Optional[str], today: date) -> dict:
+    available = last_claim != today.isoformat()
+    idx = claims % len(DAILY_LADDER)
+    return {
+        "available": available,
+        "day": idx + 1,
+        "reward": DAILY_LADDER[idx],
+        "ladder": DAILY_LADDER,
+        "claims": claims,
+    }
+
+
+# ----------------------------------------------------------------------------- cosmetics
+@dataclass(frozen=True)
+class Suit:
+    id: str
+    name: str
+    tagline: str
+    price: int  # 0 = free; -1 = unlocked by achievement only
+    palette: dict
+    unlock: Optional[str] = None  # achievement id
+
+
+def _pal(armor, dark, trim, glow, visor, cape, cape_in):
+    return {"armor": armor, "dark": dark, "trim": trim, "glow": glow, "skin": armor, "visor": visor,
+            "cape": cape, "capeIn": cape_in}
+
+
+SUITS: list[Suit] = [
+    Suit("classic", "Titan Prime", "The original blue-and-gold guardian armor.", 0,
+         _pal("#2458e0", "#163a9c", "#f6c64a", "#5ff4ff", "#7ffbff", "#1c2058", "#3a2a8c")),
+    Suit("crimson", "Crimson Fury", "Forged in the fires of the first counterattack.", 400,
+         _pal("#c8202e", "#7a1020", "#ffd35a", "#ff8a3d", "#ffe08a", "#3a0a14", "#7a1424")),
+    Suit("shadow", "Shadow Ops", "Stealth plating for night missions over Metro City.", 800,
+         _pal("#2e2f3a", "#16171f", "#00f0ff", "#00f0ff", "#00f0ff", "#0b0c12", "#1e2030")),
+    Suit("solar", "Solar Flare", "Channels raw sunlight into every punch.", 1200,
+         _pal("#ff9a1f", "#c4560a", "#fff3a0", "#ffe14a", "#fff7c2", "#5a1e00", "#a8400a")),
+    Suit("emerald", "Emerald Guardian", "Bio-armor grown from a fallen alien core.", 1600,
+         _pal("#17a35a", "#0b5e33", "#d9ff5a", "#7dffb0", "#c8ffe0", "#06301b", "#0f5a35")),
+    Suit("aurora", "Aurora Legend", "Awarded only to heroes with a perfect 3-star mission.", -1,
+         _pal("#b04dff", "#5e1ea8", "#7dfff4", "#ff7df0", "#e2c2ff", "#250a4a", "#5a1e9a"), unlock="perfectionist"),
+    Suit("void", "Void Walker", "Worn by champions who conquered wave 15 of the Arena.", -1,
+         _pal("#101018", "#05050a", "#e6007a", "#ff2d9a", "#ff6ac0", "#000000", "#2a0018"), unlock="arena_legend"),
+]
+SUIT_BY_ID = {s.id: s for s in SUITS}
+
+
+# ----------------------------------------------------------------------------- achievements
+@dataclass(frozen=True)
+class Achievement:
+    id: str
+    name: str
+    desc: str
+    coins: int
+    icon: str
+
+
+ACHIEVEMENTS: list[Achievement] = [
+    Achievement("first_blood", "First Strike", "Defeat your first alien invader.", 25, "sword"),
+    Achievement("city_defender", "City Defender", "Clear Stage 1: City Defense.", 50, "city"),
+    Achievement("vexar_slayer", "Vexar Slayer", "Defeat Commander Vexar.", 100, "skull"),
+    Achievement("savior", "Savior of Metro City", "Destroy The Ravager and complete Mission 01.", 200, "trophy"),
+    Achievement("star_collector", "Star Collector", "Earn 6 stars across the mission.", 100, "star"),
+    Achievement("perfectionist", "Perfectionist", "Earn 3 stars on every stage. Unlocks the Aurora Legend suit.", 300, "star-circle"),
+    Achievement("centurion", "Centurion", "Defeat 100 invaders in total.", 150, "account-group"),
+    Achievement("arena_rookie", "Arena Rookie", "Survive 5 waves in the Survival Arena.", 100, "shield-sword"),
+    Achievement("arena_legend", "Arena Legend", "Survive 15 waves in the Survival Arena. Unlocks the Void Walker suit.", 300, "crown"),
+    Achievement("loyal_hero", "Loyal Hero", "Claim 7 daily supply drops.", 150, "gift"),
+    Achievement("veteran", "Veteran", "Reach hero level 5.", 200, "medal"),
+    Achievement("fashionista", "Style Icon", "Own 3 hero suits.", 100, "tshirt-crew"),
+]
+ACH_BY_ID = {a.id: a for a in ACHIEVEMENTS}
+
+
+def earned_achievements(u: dict) -> set[str]:
+    """Which achievements the given user document qualifies for (server-known state only)."""
+    stars = u.get("stage_stars") or {}
+    total_stars = sum(int(v) for v in stars.values())
+    unlocked = int(u.get("unlocked_stage", 1))
+    completed = MISSION_ID in (u.get("missions_completed") or [])
+    cleared = 4 if completed else unlocked - 1
+    kills = int(u.get("kills_total", 0))
+    wave = int(u.get("best_wave", 0))
+    out = set()
+    if kills >= 1:
+        out.add("first_blood")
+    if cleared >= 1:
+        out.add("city_defender")
+    if cleared >= 3:
+        out.add("vexar_slayer")
+    if completed:
+        out.add("savior")
+    if total_stars >= 6:
+        out.add("star_collector")
+    if all(int(stars.get(str(s), 0)) >= 3 for s in range(1, 5)):
+        out.add("perfectionist")
+    if kills >= 100:
+        out.add("centurion")
+    if wave >= 5:
+        out.add("arena_rookie")
+    if wave >= 15:
+        out.add("arena_legend")
+    if int(u.get("daily_claims", 0)) >= 7:
+        out.add("loyal_hero")
+    if level_for(int(u.get("xp", 0)))["level"] >= 5:
+        out.add("veteran")
+    if len(set(u.get("suits_owned") or []) | {"classic"}) >= 3:
+        out.add("fashionista")
+    return out

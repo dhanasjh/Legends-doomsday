@@ -10,7 +10,10 @@ import { useAuth } from "@/src/auth";
 import { CoinBadge, Icon, NeonButton, TopBar } from "@/src/components/ui";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Mission = { title: string; completed: boolean; stages: { stage: number; name: string; unlocked: boolean; cleared: boolean }[] };
+type Mission = {
+  title: string; completed: boolean; best_wave: number;
+  stages: { stage: number; name: string; unlocked: boolean; cleared: boolean; stars: number; par_seconds: number; par_hits: number }[];
+};
 const BLURB = ["Learn to move, jump and fight. Repel the first wave.", "Gunners, armored brutes, fire and falling debris.", "Face Commander Vexar, the alien strike leader.", "Destroy The Ravager, the alien command war machine."];
 
 export default function Missions() {
@@ -20,7 +23,7 @@ export default function Missions() {
   const router = useRouter();
   const { user } = useAuth();
   const { width } = useWindowDimensions();
-  const cardW = Math.max(170, (width - insets.left - insets.right - spacing.xl * 2 - spacing.lg * 3) / 4);
+  const cardW = Math.max(160, (width - insets.left - insets.right - spacing.xl * 2 - spacing.md * 4) / 5);
   const q = useQuery({ queryKey: ["missions", user?.unlocked_stage, user?.mission_completed], queryFn: () => api<Mission>("/missions") });
 
   return (
@@ -49,6 +52,10 @@ export default function Missions() {
                   <Text style={s.num}>0{st.stage}</Text>
                   <Text style={s.name}>{st.name.toUpperCase()}</Text>
                   <Text style={s.blurb}>{BLURB[i]}</Text>
+                  <View style={s.stars} testID={`mission-stage-${st.stage}-stars`}>
+                    {[0, 1, 2].map((k) => <Icon key={k} name={k < st.stars ? "star" : "star-outline"} size={20} color={k < st.stars ? colors.gold : colors.muted} />)}
+                  </View>
+                  <Text style={s.par}>★ clear · ★ under {Math.floor(st.par_seconds / 60)}:{String(st.par_seconds % 60).padStart(2, "0")} · ★ ≤{st.par_hits} hits</Text>
                   <View style={s.status}>
                     <Icon name={st.cleared ? "check-circle" : st.unlocked ? "play-circle" : "lock"} size={20} color={st.cleared ? colors.gold : st.unlocked ? colors.brandPrimary : colors.error} />
                     <Text testID={`mission-stage-${st.stage}-status`} style={s.statusText}>{st.cleared ? "CLEARED" : st.unlocked ? "PLAY" : "LOCKED"}</Text>
@@ -56,9 +63,25 @@ export default function Missions() {
                 </Pressable>
               </Animated.View>
             ))}
+            <Animated.View entering={FadeInDown.delay(400).duration(400)}>
+              <Pressable
+                testID="mission-arena-card"
+                disabled={!q.data!.stages[1].unlocked}
+                onPress={() => router.push({ pathname: "/game", params: { mode: "arena" } })}
+                style={({ pressed }) => [s.card, s.arena, { width: cardW }, !q.data!.stages[1].unlocked && s.cardLocked, pressed && s.pressed]}
+              >
+                <Text style={[s.num, { color: colors.brand }]}>∞</Text>
+                <Text style={s.name}>SURVIVAL ARENA</Text>
+                <Text style={s.blurb}>Endless escalating waves. Vexar returns every 5th wave. How long can you hold?</Text>
+                <View style={s.status}>
+                  <Icon name={q.data!.stages[1].unlocked ? "shield-sword" : "lock"} size={20} color={q.data!.stages[1].unlocked ? colors.brand : colors.error} />
+                  <Text testID="mission-arena-status" style={s.statusText}>{q.data!.stages[1].unlocked ? `BEST: WAVE ${q.data!.best_wave}` : "CLEAR STAGE 1"}</Text>
+                </View>
+              </Pressable>
+            </Animated.View>
           </ScrollView>
         )}
-        <Text style={s.note}>Rewards: Normal 5 · Elite 15 · Mini-boss 50 · Boss 100 · First mission clear +50 coins</Text>
+        <Text style={s.note}>Coins: invader 5 · elite 15 · Vexar 50 · Ravager 100 · first full clear +50. Daily gameplay coins are capped to keep things fair.</Text>
       </View>
     </View>
   );
@@ -78,6 +101,9 @@ const useStyles = makeStyles((c) => ({
   cardLocked: { borderColor: c.border, opacity: 0.55 },
   pressed: { transform: [{ scale: 0.97 }] },
   num: { fontFamily: fonts.display, fontSize: 34, color: c.gold },
+  arena: { borderColor: c.brand },
+  stars: { flexDirection: "row", gap: 2 },
+  par: { fontFamily: fonts.text, fontSize: 10, color: c.muted },
   name: { fontFamily: fonts.display, fontSize: 19, color: c.onSurface, letterSpacing: 1 },
   blurb: { fontFamily: fonts.text, fontSize: 12, color: c.onSurfaceTertiary, lineHeight: 17, flex: 1 },
   status: { flexDirection: "row", alignItems: "center", gap: spacing.xs },

@@ -1,7 +1,7 @@
-/* LEGENDS: DOOMSDAY – Mission 01: THE FIRST INVASION (Phaser 3).
+/* LEGENDS: DOOMSDAY – Mission 01: THE FIRST INVASION + SURVIVAL ARENA (Phaser 3).
  * Independent gameplay module. Talks to the host app only through Bridge messages:
- *  out: ready | report{stage,result,defeated} | haptic | exit | replay | error
- *  in : init{runId,stage,balance,sound} | result{reqId,ok,data} | pause | back */
+ *  out: ready | report{stage,result,defeated,stats} | arena_finish{waves,kills} | haptic | exit | replay{stage,mode} | error
+ *  in : init{runId,mode,stage,balance,sound,music,suit,difficulty,leftHanded,reduceFx,bestWave} | result{reqId,ok,data} | pause | back */
 (function () {
   'use strict';
   const H = 540, GROUND = 462, WORLD_W = 8800;
@@ -14,14 +14,18 @@
   const Rect = Phaser.Geom.Rectangle;
   const hitTest = Phaser.Geom.Intersects.RectangleToRectangle;
 
+  const DIFF = { easy: { taken: 0.6, label: 'EASY' }, normal: { taken: 1, label: 'NORMAL' }, hard: { taken: 1.4, label: 'HARD' } };
+  const RANKS = [[5, 'NICE!', '#00F0FF'], [10, 'GREAT!', '#00FF66'], [20, 'AWESOME!', '#FFB700'], [30, 'TITANIC!', '#ff4fb0'], [50, 'LEGENDARY!', '#ffffff']];
   const G = {
-    runId: null, queue: [], stage: 1, balance: 0, pending: 0, sound: true, started: false,
-    hp: 100, maxHp: 100, en: 100, maxEn: 100, boss: null, combo: 0, comboT: 0, prompt: '',
-    summary: null,
+    runId: null, queue: [], stage: 1, balance: 0, pending: 0, sound: true, music: true, started: false,
+    hp: 100, maxHp: 100, en: 100, maxEn: 100, ult: 0, boss: null, combo: 0, comboT: 0, prompt: '',
+    summary: null, mode: 'mission', difficulty: 'normal', leftHanded: false, reduceFx: false, bestWave: 0, suit: null,
+    wave: 0, stageHits: 0, stageStart: 0, seenIntro: false,
   };
-  const Ctl = { mx: 0, jump: false, punch: false, heavy: false, special: false, dodge: false,
-    clearEdges() { this.jump = this.punch = this.heavy = this.special = this.dodge = false; } };
-  function newSummary() { return { coins: 0, xp: 0, bonus: 0, first: false, kills: 0, civilians: 0, start: Date.now() }; }
+  const Ctl = { mx: 0, jump: false, punch: false, heavy: false, special: false, dodge: false, nova: false,
+    clearEdges() { this.jump = this.punch = this.heavy = this.special = this.dodge = this.nova = false; } };
+  function newSummary() { return { coins: 0, xp: 0, bonus: 0, first: false, kills: 0, civilians: 0, start: Date.now(), stars: {}, levelUps: [], achievements: [], capped: false, bestCombo: 0 }; }
+  const store = { get(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (_) {} } };
 
   /* ------------------------------ bridge ------------------------------ */
   const Bridge = {
@@ -46,39 +50,52 @@
       const p = Bridge.pending[d.reqId]; if (!p) return; delete Bridge.pending[d.reqId];
       d.ok ? p.res(d.data) : p.rej({ status: d.status || 0, error: d.error });
     } else if (d.type === 'init') {
-      G.runId = d.runId; G.stage = d.stage || 1; G.balance = d.balance || 0; G.sound = d.sound !== false;
+      G.runId = d.runId; G.stage = d.stage || 1; G.balance = d.balance || 0; G.sound = d.sound !== false; G.music = d.music !== false;
+      G.mode = d.mode === 'arena' ? 'arena' : 'mission'; G.difficulty = DIFF[d.difficulty] ? d.difficulty : 'normal';
+      G.leftHanded = !!d.leftHanded; G.reduceFx = !!d.reduceFx; G.bestWave = d.bestWave || 0; G.suit = d.suit || null;
       G.summary = newSummary(); G.pending = 0; G.queue = []; G.initReceived = true;
       if (G.bootDone) startGame();
-    } else if (d.type === 'pause') { hud() && hud().pauseGame(); }
+    } else if (d.type === 'pause') { hud() && hud().pauseGame(); Music.stop(); }
     else if (d.type === 'back') { hud() && hud().onBack(); }
   }
   function onMsg(e) { let d = e.data; if (typeof d === 'string') { try { d = JSON.parse(d); } catch (_) { return; } } if (d && d.__ld) handle(d); }
   window.addEventListener('message', onMsg); document.addEventListener('message', onMsg);
   window.__ldRecv = handle;
-  document.addEventListener('visibilitychange', () => { if (document.hidden && hud()) hud().pauseGame(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { Music.stop(); if (hud()) hud().pauseGame(); } });
 
-  async function send(stage, result, defeated) {
+  async function send(stage, result, defeated, stats) {
     let last;
     for (let i = 0; i < 3; i++) {
-      try { return await Bridge.request({ type: 'report', runId: G.runId, stage, result, defeated }); }
+      try { return await Bridge.request({ type: 'report', runId: G.runId, stage, result, defeated, stats: stats || {} }); }
       catch (e) { last = e; if (e.status) break; await new Promise(r => setTimeout(r, 1500)); }
     }
     throw last;
   }
-  function applyResult(r) { G.balance = r.profile.coins; G.summary.coins += r.coins_earned; G.summary.xp += r.xp_earned; }
+  function applyResult(r) {
+    G.balance = r.profile.coins; G.summary.coins += r.coins_earned; G.summary.xp += r.xp_earned;
+    if (r.stars) G.summary.stars[r.stage] = r.stars;
+    if (r.capped) G.summary.capped = true;
+    celebrate(r);
+  }
+  // Level-ups and achievements are decided by the server; the game just throws the party.
+  function celebrate(r) {
+    const h = hud(); if (!h || !r) return;
+    (r.level_ups || []).forEach((l, i) => { G.summary.levelUps.push(l); setTimeout(() => { h.levelUp(l); }, 600 + i * 2200); });
+    (r.new_achievements || []).forEach((a, i) => { G.summary.achievements.push(a); setTimeout(() => h.achievement(a), 1200 + i * 2600); });
+  }
   // Checkpoints that failed (offline / too early) are queued and re-sent, in order, before any later report.
   async function flushQueue() {
     while (G.queue.length) {
       const q = G.queue[0];
-      const r = await send(q.stage, 'stage_clear', q.defeated);
+      const r = await send(q.stage, 'stage_clear', q.defeated, q.stats);
       G.queue.shift(); applyResult(r); G.pending = Math.max(0, G.pending - r.coins_earned);
       hud() && hud().toast('CHECKPOINT ' + q.stage + ' SYNCED  +' + r.coins_earned + ' COINS');
     }
   }
-  async function report(stage, result, defeated) {
+  async function report(stage, result, defeated, stats) {
     if (!G.runId) throw { status: 0, error: 'offline' };
     await flushQueue();
-    return send(stage, result, defeated);
+    return send(stage, result, defeated, stats);
   }
 
   /* ------------------------------ audio ------------------------------ */
@@ -119,8 +136,72 @@
           case 'laser': this.tone(140, 160, 0.6, 'sawtooth', 0.12); break;
           case 'alarm': this.tone(600, 400, 0.3, 'square', 0.08); break;
           case 'win': [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, f, 0.25, 'triangle', 0.12), i * 140)); break;
+          case 'rank': [784, 1175].forEach((f, i) => setTimeout(() => this.tone(f, f * 1.01, 0.14, 'square', 0.06), i * 70)); break;
+          case 'star': this.tone(1568, 2093, 0.18, 'triangle', 0.1); break;
+          case 'heal': [523, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, f, 0.12, 'sine', 0.1), i * 60)); break;
+          case 'charge': this.tone(200, 1600, 0.9, 'sawtooth', 0.08); this.tone(100, 800, 0.9, 'sine', 0.15); break;
+          case 'nova': this.noise(1.2, 0.8, 1200); this.tone(60, 30, 1.2, 'sine', 0.8); this.tone(880, 110, 1.0, 'sawtooth', 0.12); break;
+          case 'levelup': [523, 659, 784, 1046, 1318, 1568].forEach((f, i) => setTimeout(() => this.tone(f, f, 0.2, 'triangle', 0.11), i * 90)); break;
+          case 'ready': this.tone(660, 1320, 0.25, 'triangle', 0.09); break;
         }
       } catch (_) {}
+    },
+  };
+
+  /* ---------------- original procedural synthwave score (WebAudio) ----------------
+   * A 4-bar loop in A minor; intensity picks which layers play. No audio files needed. */
+  const Music = {
+    timer: null, step: 0, next: 0, mode: 'calm', gain: null,
+    PROG: { calm: [57, 53, 48, 55], combat: [57, 53, 48, 55], boss: [57, 58, 53, 52] }, // Am F C G  |  Am Bb F E
+    BPM: { calm: 100, combat: 116, boss: 132 },
+    hz(n) { return 440 * Math.pow(2, (n - 69) / 12); },
+    start(mode) {
+      if (mode) this.mode = mode;
+      if (!G.music || !Sfx.ctx || this.timer) return;
+      const c = Sfx.ctx;
+      if (!this.gain) { this.gain = c.createGain(); this.gain.connect(c.destination); }
+      this.gain.gain.cancelScheduledValues(c.currentTime); this.gain.gain.setValueAtTime(0.0001, c.currentTime);
+      this.gain.gain.exponentialRampToValueAtTime(0.55, c.currentTime + 1.2);
+      this.next = c.currentTime + 0.08;
+      this.timer = setInterval(() => this.tick(), 30);
+    },
+    setMode(mode) { this.mode = mode; if (!this.timer) this.start(mode); },
+    stop() {
+      if (!this.timer) return; clearInterval(this.timer); this.timer = null;
+      if (this.gain && Sfx.ctx) { const t = Sfx.ctx.currentTime; this.gain.gain.cancelScheduledValues(t); this.gain.gain.setValueAtTime(this.gain.gain.value, t); this.gain.gain.linearRampToValueAtTime(0.0001, t + 0.25); }
+    },
+    tick() {
+      const c = Sfx.ctx; if (!c) return;
+      while (this.next < c.currentTime + 0.12) { this.play(this.step, this.next); this.next += 60 / this.BPM[this.mode] / 4; this.step = (this.step + 1) % 64; }
+    },
+    voice(f, t, dur, type, vol, cutoff) {
+      const c = Sfx.ctx, o = c.createOscillator(), g = c.createGain(), fl = c.createBiquadFilter();
+      o.type = type; o.frequency.setValueAtTime(f, t); fl.type = 'lowpass'; fl.frequency.setValueAtTime(cutoff || 2400, t);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      o.connect(fl).connect(g).connect(this.gain); o.start(t); o.stop(t + dur + 0.02);
+    },
+    hit(t, dur, vol, freq, type) {
+      const c = Sfx.ctx, n = Math.floor(c.sampleRate * dur), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+      const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      src.buffer = b; f.type = type || 'highpass'; f.frequency.value = freq; g.gain.value = vol;
+      src.connect(f).connect(g).connect(this.gain); src.start(t);
+    },
+    play(step, t) {
+      const m = this.mode, bar = Math.floor(step / 16), s16 = step % 16, root = this.PROG[m][bar];
+      const minor = m === 'boss' ? (bar === 3 ? [0, 4, 7] : bar === 1 ? [0, 4, 7] : [0, 3, 7]) : (bar === 0 ? [0, 3, 7] : [0, 4, 7]);
+      // bass: driving eighths
+      if (s16 % 2 === 0) this.voice(this.hz(root - 24 + (s16 === 14 ? 12 : 0)), t, 0.2, 'sawtooth', m === 'calm' ? 0.09 : 0.13, m === 'boss' ? 900 : 600);
+      // arpeggio
+      const arp = [0, 1, 2, 1, 2, 0, 1, 2][s16 % 8];
+      if (m !== 'calm' || s16 % 2 === 0) this.voice(this.hz(root + 12 + minor[arp] + (s16 >= 8 && m === 'boss' ? 12 : 0)), t, 0.16, m === 'boss' ? 'square' : 'triangle', 0.045, 3200);
+      // pad chord on the bar
+      if (s16 === 0) minor.forEach(iv => this.voice(this.hz(root + iv), t, 60 / this.BPM[m] * 3.6, 'sawtooth', 0.018, 1200));
+      // drums
+      if (m !== 'calm' && s16 % 4 === 0) { this.voice(150, t, 0.18, 'sine', 0.5, 400); }
+      if (m === 'calm' && s16 === 0) { this.voice(120, t, 0.2, 'sine', 0.3, 300); }
+      if (m !== 'calm' && (s16 === 4 || s16 === 12)) this.hit(t, 0.16, 0.22, 1400, 'bandpass');
+      if (s16 % 2 === 1) this.hit(t, 0.04, m === 'calm' ? 0.05 : 0.09, 7000);
     },
   };
 
@@ -128,9 +209,17 @@
   const hud = () => game && game.scene.getScene('Hud');
   function startGame() {
     G.started = true;
+    try { Forge.applySuit(game.scene.getScene('Boot'), G.suit); } catch (_) {}
     ['Boot', 'Main', 'Hud', 'Open'].forEach(k => { if (game.scene.isActive(k) || game.scene.isPaused(k)) game.scene.stop(k); });
-    if (G.stage === 1) game.scene.start('Open'); else { game.scene.start('Main'); }
+    if (G.mode === 'mission' && G.stage === 1 && !G.seenIntro) { G.seenIntro = true; game.scene.start('Open'); } else { game.scene.start('Main'); }
   }
+  // Retry / replay always asks the host for a fresh server run; offline play restarts locally.
+  function restartRun(stage) {
+    Music.stop();
+    if (G.runId) Bridge.send({ type: 'replay', stage, mode: G.mode });
+    else { G.stage = stage; G.summary = newSummary(); startGame(); }
+  }
+  function fx() { return !G.reduceFx; }
 
   function txt(scene, x, y, s, size, color, extra) {
     return scene.add.text(x, y, s, Object.assign({ fontFamily: FONT, fontSize: size + 'px', fontStyle: 'bold', color: color || '#ffffff', stroke: '#0a0418', strokeThickness: Math.max(3, size / 7) }, extra || {}));
@@ -191,6 +280,7 @@
         this.time.delayedCall(s.length * 28 + 1300, typeLine);
       };
       typeLine();
+      this.input.once('pointerdown', () => { Sfx.init(); Music.start('calm'); });
       const skip = txt(this, W - 24, 20, 'SKIP ▶', 24, '#FFB700').setOrigin(1, 0).setInteractive({ useHandCursor: true });
       skip.on('pointerdown', () => { Sfx.init(); this.go(); });
       this.input.keyboard && this.input.keyboard.on('keydown-ENTER', () => this.go());
@@ -248,6 +338,7 @@
       }
       sp.setFlipX(this.facing < 0);
 
+      if (Ctl.nova && G.ult >= 100 && !this.nova) { Ctl.clearEdges(); this.s.titanNova(this); return; }
       if (Ctl.jump) {
         if (onGround || this.jumps === 0) { sp.setVelocityY(-730); this.jumps = 1; this.air = true; this.action('jump', 0.12); Sfx.play('jump'); }
         else if (this.jumps === 1) { sp.setVelocityY(-660); this.jumps = 2; this.action('djump', 0.24); Sfx.play('jump'); this.stats.djump = true; this.s.ring(sp.x, sp.y - 20, 0x00f0ff, 0.5); }
@@ -280,7 +371,8 @@
       }
     }
     damage(d, fromX) {
-      if (this.dead || this.inv > 0 || this.s.ended) return false;
+      if (this.dead || this.inv > 0 || this.s.ended || this.nova) return false;
+      d = Math.max(1, Math.round(d * DIFF[G.difficulty].taken)); G.stageHits++;
       G.hp = Math.max(0, G.hp - d); this.inv = 0.7; this.hurtT = 0.28; this.actionT = 0;
       this.anim = ''; this.play('hurt', true);
       this.sp.setVelocity((this.sp.x >= fromX ? 1 : -1) * 280, -240);
@@ -304,12 +396,12 @@
     drone: { tex: 'soldier', fw: 128, bw: 34, bh: 82, hp: 24, spd: 150, reach: 66, dmg: 7, reward: null },
   };
   class Enemy {
-    constructor(scene, id, kind, x) {
-      const k = this.k = KIND[kind]; this.s = scene; this.id = id; this.kind = kind;
+    constructor(scene, id, kind, x, power) {
+      const k = this.k = KIND[kind]; this.s = scene; this.id = id; this.kind = kind; this.pow = power || 1;
       const sp = this.sp = scene.physics.add.sprite(x, GROUND - 2, k.tex, 'idle0').setOrigin(0.5, 1);
       sp.body.setSize(k.bw, k.bh); sp.body.setOffset((k.fw - k.bw) / 2, k.fw - 8 - k.bh); sp.setGravityY(1800); sp.setDragX(900); sp.setDepth(8);
       if (kind === 'drone') sp.setTint(0xb8a0ff);
-      this.hp = this.max = k.hp; this.state = 'move'; this.t = 0; this.cd = 0.6 + Math.random() * 0.8; this.cd2 = 2; this.facing = -1; this.dead = false; this.anim = '';
+      this.hp = this.max = Math.round(k.hp * this.pow); this.state = 'move'; this.t = 0; this.cd = 0.6 + Math.random() * 0.8; this.cd2 = 2; this.facing = -1; this.dead = false; this.anim = '';
       scene.physics.add.collider(sp, scene.groundBody); scene.physics.add.collider(sp, scene.plats);
       scene.ring(x, GROUND - 50, 0xe6007a, 0.8); scene.spawnFlash(x);
     }
@@ -349,15 +441,15 @@
           sp.setVelocityX(0);
           if (this.t <= 0) {
             this.state = 'recover'; this.t = 0.4; this.anim = ''; sp.anims.play(k.tex + '_attack', true); sp.anims.setProgress(0.5);
-            if (dist < k.reach + 6 && Math.abs(p.y - sp.y) < 80 && Math.sign(dx) === this.facing) { p.damage(k.dmg, sp.x); this.s.sparks.explode(6, p.x, p.y - 50); }
+            if (dist < k.reach + 6 && Math.abs(p.y - sp.y) < 80 && Math.sign(dx) === this.facing) { p.damage(k.dmg * Math.sqrt(this.pow), sp.x); this.s.sparks.explode(6, p.x, p.y - 50); }
           }
           break;
-        case 'aim': sp.setVelocityX(0); if (this.t <= 0) { this.state = 'recover'; this.t = 0.35; this.s.enemyShot(sp.x + this.facing * 30, sp.y - 52, this.facing * 390, 0, 9); } break;
+        case 'aim': sp.setVelocityX(0); if (this.t <= 0) { this.state = 'recover'; this.t = 0.35; this.s.enemyShot(sp.x + this.facing * 30, sp.y - 52, this.facing * 390, 0, 9 * Math.sqrt(this.pow)); } break;
         case 'chargeTel': sp.setVelocityX(0); sp.setTint(Math.floor(this.t * 16) % 2 ? 0xff3344 : 0xffffff);
           if (this.t <= 0) { sp.clearTint(); this.state = 'charging'; this.t = 0.6; this.hitDone = false; } break;
         case 'charging':
           sp.setVelocityX(this.facing * 540); this.play('attack');
-          if (!this.hitDone && hitTest(this.hurtRects()[0].r, p.rect())) { this.hitDone = p.damage(15, sp.x - this.facing * 20) || this.hitDone; }
+          if (!this.hitDone && hitTest(this.hurtRects()[0].r, p.rect())) { this.hitDone = p.damage(15 * Math.sqrt(this.pow), sp.x - this.facing * 20) || this.hitDone; }
           if (this.t <= 0) { this.state = 'recover'; this.t = 0.6; }
           break;
         case 'recover': if (this.t <= 0) this.state = 'move'; break;
@@ -379,9 +471,9 @@
 
   /* --------------------------- mini-boss: VEXAR --------------------------- */
   class Commander extends Enemy {
-    constructor(scene, id, x) {
+    constructor(scene, id, x, power) {
       KIND.commander = KIND.commander || { tex: 'commander', fw: 224, bw: 60, bh: 150, hp: 460, spd: 150, reach: 110, dmg: 16, reward: 'miniboss' };
-      super(scene, id, 'commander', x);
+      super(scene, id, 'commander', x, power);
       this.isBoss = true; this.state = 'intro'; this.t = 1.4; this.stagger = 0; this.pattern = 0;
       this.sp.setDepth(9);
     }
@@ -529,8 +621,10 @@
   class Main extends Phaser.Scene {
     constructor() { super('Main'); }
     create() {
-      const st = this.stage = G.stage;
-      this.ended = false; this.defeated = new Set(); this.enemies = []; this.shots = []; this.coins = []; this.hazards = []; this.missiles = [];
+      const arena = this.arena = G.mode === 'arena';
+      const st = this.stage = arena ? 3 : G.stage;
+      this.ended = false; this.defeated = new Set(); this.enemies = []; this.shots = []; this.coins = []; this.hazards = []; this.missiles = []; this.orbs = [];
+      G.ult = 0; G.wave = 0; G.stageHits = 0; this.stageT0 = Date.now(); this.lastRank = 0;
       this.triggers = []; this.waveAlive = 0; this.lockL = null; this.minX = STAGE_X[st]; this.boss = null; this.debrisZone = null;
       G.hp = G.maxHp; G.en = G.maxEn; G.boss = null; G.combo = 0; G.pending = 0; G.prompt = '';
       this.tutorial = undefined; this.activeBeam = null; this.debrisWarned = false; this.onWaveDone = null;
@@ -551,13 +645,111 @@
       this.hero = new Hero(this, STAGE_X[st] + 80);
       this.physics.add.collider(this.hero.sp, gb); this.physics.add.collider(this.hero.sp, this.plats);
       const cam = this.cameras.main;
+      if (G.reduceFx) { cam.shake = function () { return this; }; cam.flash = function () { return this; }; }
       cam.setBounds(this.minX, 0, WORLD_W - this.minX, H); cam.startFollow(this.hero.sp, true, 0.12, 0.12, -W * 0.12, 0);
       cam.fadeIn(350);
-      this.stageTriggers(st);
       if (!this.scene.isActive('Hud')) this.scene.launch('Hud'); else hud().reset();
       this.scene.bringToTop('Hud');
-      this.time.delayedCall(250, () => this.banner('STAGE ' + st, STAGE_NAME[st]));
+      this.input.once('pointerdown', () => { Sfx.init(); Music.start(); });
+      if (arena) {
+        this.swapBg('bg_boss'); this.lock(5760); this.hero.sp.x = 5760 + W / 2 - 120;
+        Music.setMode('combat');
+        this.time.delayedCall(250, () => this.banner('SURVIVAL ARENA', 'HOLD THE LINE  ·  BEST: WAVE ' + G.bestWave));
+        this.time.delayedCall(2600, () => this.nextArenaWave());
+      } else {
+        this.stageTriggers(st);
+        Music.setMode(st >= 3 ? 'boss' : st === 2 ? 'combat' : 'calm');
+        this.time.delayedCall(250, () => this.banner('STAGE ' + st, STAGE_NAME[st]));
+      }
       this.startTime = this.time.now;
+    }
+
+    /* ---------- joy: combo ranks, ultimate, finishers, heal orbs ---------- */
+    bumpCombo() {
+      G.combo++; G.comboT = 1.8; G.summary.bestCombo = Math.max(G.summary.bestCombo, G.combo);
+      const r = RANKS.filter(x => G.combo >= x[0]).pop();
+      if (r && r[0] > this.lastRank) { this.lastRank = r[0]; hud() && hud().rankPop(r[1], r[2]); Sfx.play('rank'); Bridge.haptic('tap'); }
+      if (G.ult >= 100 && !this.ultReady) { this.ultReady = true; Sfx.play('ready'); this.setPrompt('TITAN NOVA READY!  ☄', 1800); }
+    }
+    titanNova(h) {
+      if (this.ended || h.nova) return;
+      h.nova = true; h.locked = true; G.ult = 0; this.ultReady = false; h.inv = 3;
+      const cam = this.cameras.main; Sfx.play('charge'); Bridge.haptic('special');
+      h.anim = ''; h.play('blast', true); h.sp.setVelocity(0, -420);
+      const aura = this.add.image(h.x, h.y - 60, 'fx_glow').setTint(0xffd35a).setScale(0.3).setBlendMode('ADD').setDepth(16);
+      this.tweens.add({ targets: aura, scale: 3.2, alpha: 0.9, duration: 700, ease: 'Cubic.easeIn' });
+      this.physics.world.timeScale = 3; cam.zoomTo(1.15, 500);
+      this.shots.forEach(o => { if (!o.friendly) o.dead = true; });
+      this.time.delayedCall(750, () => {
+        Sfx.play('nova'); cam.flash(450, 255, 230, 150); cam.shake(600, 0.02); cam.zoomTo(1, 500);
+        this.physics.world.timeScale = 1; aura.destroy();
+        for (let i = 0; i < 3; i++) this.time.delayedCall(i * 110, () => this.ring(h.x, h.y - 60, 0xffd35a, 6 + i * 3));
+        const L = cam.scrollX - 40, R = cam.scrollX + W + 40;
+        this.targets().forEach(t => {
+          const rs = t.hurtRects(); const hr = rs.find(o => o.r.right > L && o.r.x < R); if (!hr) return;
+          t.hit((t.isBoss ? 140 : 240) * (hr.core ? 1.5 : 1), 520, true, h.x, hr.core);
+          this.explode(hr.r.centerX, hr.r.centerY, 0.9);
+        });
+        this.missiles.forEach(m => { m.spr && m.spr.destroy(); m.mark && m.mark.destroy(); }); this.missiles = [];
+        this.floatText(h.x, h.y - 150, 'TITAN NOVA!', '#FFD35A');
+        this.time.delayedCall(400, () => { h.nova = false; h.locked = false; });
+      });
+    }
+    finisherSlowmo(x, y) {
+      if (G.reduceFx) return;
+      this.time.timeScale = 0.35; this.physics.world.timeScale = 2.8; this.tweens.timeScale = 0.35;
+      const cam = this.cameras.main; cam.zoomTo(1.12, 120);
+      setTimeout(() => { if (!this.sys || !this.sys.isActive()) return; this.time.timeScale = 1; this.physics.world.timeScale = 1; this.tweens.timeScale = 1; cam.zoomTo(1, 300); }, 520);
+    }
+    dropOrb(x, y, amount) {
+      const o = this.add.image(x, y, 'fx_glow').setTint(0x00ff66).setScale(0.35).setBlendMode('ADD').setDepth(9);
+      const plus = txt(this, x, y, '+', 26, '#00FF66').setOrigin(0.5).setDepth(10);
+      this.tweens.add({ targets: [o, plus], y: GROUND - 40, duration: 500, ease: 'Bounce.easeOut', onComplete: () => this.tweens.add({ targets: [o, plus], y: GROUND - 52, yoyo: true, repeat: -1, duration: 600 }) });
+      this.orbs.push({ o, plus, amount, t: 12 });
+    }
+
+    /* ---------- survival arena ---------- */
+    nextArenaWave() {
+      if (this.ended) return;
+      const n = ++G.wave; this.arenaKills = this.arenaKills || 0;
+      const pow = 1 + (n - 1) * 0.09;
+      if (n % 5 === 0) {
+        this.banner('WAVE ' + n, 'BOSS WAVE — COMMANDER VEXAR RETURNS'); Music.setMode('boss');
+        this.time.delayedCall(900, () => {
+          if (this.ended) return;
+          const b = this.boss = new Commander(this, 'arena-boss-' + n, 5760 + W - 180, 0.55 + n * 0.07);
+          b.sp.y = -100; G.boss = { name: 'COMMANDER VEXAR', sub: 'WAVE ' + n, hp: b.hp, max: b.max };
+          this.cameras.main.shake(300, 0.01); Sfx.play('boom');
+        });
+        return;
+      }
+      Music.setMode('combat');
+      const count = Math.min(10, 2 + Math.floor(n * 0.75));
+      const pool = n < 3 ? ['soldier'] : n < 6 ? ['soldier', 'gunner'] : ['soldier', 'gunner', 'gunner', 'brute'];
+      const list = [];
+      for (let i = 0; i < count; i++) list.push(['a' + n + '-' + i, Phaser.Utils.Array.GetRandom(pool), i % 2 ? 'L' : 'R', i * Math.max(350, 900 - n * 40)]);
+      if (n >= 4 && n % 2 === 0) list.push(['a' + n + '-e', 'brute', 'R', count * 300]);
+      this.banner('WAVE ' + n, n === 1 ? 'DEFEAT EVERY INVADER' : list.length + ' HOSTILES INBOUND');
+      this.time.delayedCall(700, () => this.wave(5760, list, () => this.arenaWaveCleared(), pow));
+    }
+    arenaWaveCleared() {
+      if (this.ended) return;
+      Sfx.play('win'); Bridge.haptic('success');
+      this.floatText(this.hero.x, this.hero.y - 140, 'WAVE ' + G.wave + ' CLEARED!', '#00FF66');
+      this.lock(5760);
+      if (G.wave % 2 === 0) this.dropOrb(5760 + W / 2, GROUND - 200, 30);
+      G.en = G.maxEn;
+      this.time.delayedCall(2200, () => this.nextArenaWave());
+    }
+    async finishArena() {
+      const waves = Math.max(0, G.wave - 1), kills = G.summary.kills;
+      G.summary.waves = waves;
+      if (!G.runId) { G.summary.syncError = 'Offline – arena result not saved'; return; }
+      try {
+        const r = await Bridge.request({ type: 'arena_finish', runId: G.runId, waves, kills });
+        G.balance = r.profile.coins; G.summary.coins = r.coins_earned; G.summary.xp = r.xp_earned; G.summary.synced = true;
+        G.summary.newBest = r.new_best; G.bestWave = r.best_wave; G.summary.capped = r.capped; celebrate(r);
+      } catch (e) { G.summary.syncError = e.status ? (e.error || 'Rejected') : 'Offline – arena result not saved'; }
     }
 
     /* ---------- world building ---------- */
@@ -594,7 +786,8 @@
     stageTriggers(st) {
       const T = (x, fn) => this.triggers.push({ x, fn, done: false });
       if (st === 1) {
-        this.tutorial = 0; this.setPrompt('DRAG THE LEFT SIDE TO MOVE  ➜');
+        if (store.get('ld_tut')) this.setPrompt((G.leftHanded ? 'DRAG THE RIGHT SIDE' : 'DRAG THE LEFT SIDE') + ' TO MOVE  ➜', 2500);
+        else { this.tutorial = 0; this.setPrompt((G.leftHanded ? 'DRAG THE RIGHT SIDE' : 'DRAG THE LEFT SIDE') + ' TO MOVE  ➜'); }
         T(1000, () => this.wave(860, [['s1-n1', 'soldier', 'R', 0], ['s1-n2', 'soldier', 'R', 900]], () => { this.saveCivilians(); }));
         T(1950, () => this.wave(1800, [['s1-n3', 'soldier', 'R', 0], ['s1-n4', 'soldier', 'L', 600], ['s1-n5', 'soldier', 'R', 1500]], () => this.go()));
         T(2520, () => this.stageClear(1));
@@ -620,13 +813,13 @@
       this.lockL = null; this.cameras.main.setBounds(this.minX, 0, WORLD_W - this.minX, H);
       this.physics.world.setBounds(this.minX, -400, WORLD_W - this.minX, H + 400);
     }
-    wave(left, list, done) {
+    wave(left, list, done, power) {
       this.lock(left); this.waveAlive += list.length; this.onWaveDone = done; Sfx.play('alarm');
-      this.setPrompt('ALIEN WAVE INCOMING!', 1600);
+      if (!this.arena) { this.setPrompt('ALIEN WAVE INCOMING!', 1600); Music.setMode('combat'); }
       list.forEach(([id, kind, side, delay]) => this.time.delayedCall(delay, () => {
         if (this.ended) return;
         const x = side === 'R' ? left + W - 70 : left + 70;
-        this.enemies.push(new Enemy(this, id, kind, x));
+        this.enemies.push(new Enemy(this, id, kind, x, power));
       }));
     }
     saveCivilians() {
@@ -639,27 +832,40 @@
       G.summary.civilians += 2; this.setPrompt('CIVILIANS RESCUED: 2', 1800);
     }
     onEnemyKilled(e) {
-      G.summary.kills++; G.combo++; G.comboT = 1.6;
-      if (e.id && e.k.reward) { this.defeated.add(e.id); G.pending += LOCAL_REWARD[e.k.reward]; this.coinBurst(e.sp.x, e.sp.y - 50, e.k.reward === 'elite' ? 5 : 3); }
+      G.summary.kills++; this.bumpCombo(); G.ult = Math.min(100, G.ult + (e.k.reward === 'elite' ? 14 : 7));
+      if (!this.arena && e.id && e.k.reward) { this.defeated.add(e.id); G.pending += LOCAL_REWARD[e.k.reward]; this.coinBurst(e.sp.x, e.sp.y - 50, e.k.reward === 'elite' ? 5 : 3); }
+      if (e.kind === 'brute') this.dropOrb(e.sp.x, e.sp.y - 60, 25);
       this.explode(e.sp.x, e.sp.y - 50, 0.5);
-      if (!e.isBoss && e.id) { this.waveAlive--; if (this.waveAlive <= 0) { this.waveAlive = 0; this.unlock(); const cb = this.onWaveDone; this.onWaveDone = null; cb && cb(); } }
+      if (!e.isBoss && e.id) {
+        this.waveAlive--;
+        if (this.waveAlive <= 0) {
+          this.waveAlive = 0; this.finisherSlowmo(e.sp.x, e.sp.y);
+          if (!this.arena) { this.unlock(); Music.setMode(this.stage >= 3 ? 'boss' : 'calm'); }
+          const cb = this.onWaveDone; this.onWaveDone = null; cb && cb();
+        }
+      }
     }
+    stageStats() { return { time_s: Math.round((Date.now() - this.stageT0) / 100) / 10, hits_taken: G.stageHits }; }
+    resetStageStats() { this.stageT0 = Date.now(); G.stageHits = 0; }
     async stageClear(st) {
       if (this.ended) return;
       this.banner('STAGE CLEAR', STAGE_NAME[st]); Sfx.play('win'); Bridge.haptic('success');
       const ids = [...this.defeated]; this.defeated = new Set();
+      const stats = this.stageStats(); this.resetStageStats();
       const next = st + 1; this.stage = next; G.stage = next; this.minX = Math.max(this.minX, this.hero.x - 200);
-      this.unlock();
+      this.unlock(); Music.setMode(next >= 3 ? 'boss' : 'calm');
       this.time.delayedCall(1800, () => this.banner('STAGE ' + next, STAGE_NAME[next]));
       try {
-        const r = await report(st, 'stage_clear', ids);
+        const r = await report(st, 'stage_clear', ids, stats);
         applyResult(r); G.pending = Math.max(0, G.pending - r.coins_earned);
-        hud() && hud().toast('CHECKPOINT SAVED  +' + r.coins_earned + ' COINS');
+        const h = hud(); if (!h) return;
+        h.starBurst(r.stars || 0);
+        h.toast((r.capped ? 'DAILY COIN LIMIT REACHED · XP SAVED' : 'CHECKPOINT SAVED  +' + r.coins_earned + ' COINS'));
       } catch (e) {
         if (!G.runId) { hud() && hud().toast('OFFLINE – PROGRESS NOT SAVED'); return; }
-        if (!G.queue.some(q => q.stage === st)) G.queue.push({ stage: st, defeated: ids });
-        hud() && hud().toast(e.status ? 'CHECKPOINT PENDING – RETRYING' : 'OFFLINE – WILL SYNC AT NEXT CHECKPOINT');
-        if (e.status === 400) this.time.delayedCall(9000, () => flushQueue().catch(() => {}));
+        if (e.status && e.status !== 503) { hud() && hud().toast('CHECKPOINT NOT SAVED – ' + String(e.error || 'REJECTED').toUpperCase()); return; }
+        if (!G.queue.some(q => q.stage === st)) G.queue.push({ stage: st, defeated: ids, stats });
+        hud() && hud().toast('OFFLINE – WILL SYNC AT NEXT CHECKPOINT');
       }
     }
     miniBoss() {
@@ -671,8 +877,10 @@
       });
     }
     bossDown(b) {
-      this.defeated.add(b.id); G.pending += 50; G.summary.kills++; G.boss = null;
+      G.summary.kills++; G.boss = null; this.boss = null; this.bumpCombo(); G.ult = Math.min(100, G.ult + 30);
       this.cameras.main.shake(500, 0.014); Bridge.haptic('success');
+      if (this.arena) { this.dropOrb(b.sp.x, b.sp.y - 120, 50); this.time.delayedCall(1600, () => this.arenaWaveCleared()); return; }
+      this.defeated.add(b.id); G.pending += 50;
       this.time.delayedCall(1200, () => {
         ['s3-c1', 's3-c2', 's3-c3', 's3-c4'].forEach((id, i) => {
           const c = this.add.sprite(b.sp.x, GROUND - 120, 'coin').setDepth(9).play('coin_spin'); c.cid = id;
@@ -684,7 +892,7 @@
       this.time.delayedCall(5200, () => { this.stageClear(3); });
     }
     finalBoss() {
-      this.lock(7160); this.swapBg('bg_boss'); this.hero.locked = true;
+      this.lock(7160); this.swapBg('bg_boss'); this.hero.locked = true; Music.setMode('boss');
       G.boss = { name: 'THE RAVAGER', sub: 'ALIEN COMMAND WAR MACHINE', hp: 1500, max: 1500 };
       this.boss = new Ravager(this, 's4-boss', 7160 + W - 200);
       this.banner('THE RAVAGER', 'ALIEN COMMAND WAR MACHINE');
@@ -713,24 +921,29 @@
       this.tweens.add({ targets: rays, alpha: 0.8, angle: 90, duration: 1600 });
       this.cameras.main.zoomTo(1.3, 1200); this.cameras.main.pan(h.x, h.y - 120, 1200);
       Sfx.play('win'); Bridge.haptic('success');
-      this.banner('MISSION COMPLETE', 'METRO CITY IS SAFE — FOR NOW');
+      this.banner('MISSION COMPLETE', 'METRO CITY IS SAFE — FOR NOW'); Music.stop();
       const ids = [...this.defeated]; this.defeated = new Set();
+      const stats = this.stageStats();
       this.time.delayedCall(2200, () => hud().showPanel('victory'));
       try {
-        const r = await report(4, 'victory', ids);
-        G.balance = r.profile.coins; G.pending = 0; G.summary.coins += r.coins_earned; G.summary.xp += r.xp_earned;
+        const r = await report(4, 'victory', ids, stats);
+        G.pending = 0; applyResult(r);
         G.summary.bonus = r.completion_bonus; G.summary.first = r.first_clear; G.summary.synced = true;
       } catch (e) { G.summary.syncError = e.status ? (e.error || 'Rejected') : 'Offline – rewards not saved'; }
       hud() && hud().refreshPanel();
     }
     async onPlayerDefeated() {
       if (this.ended) return; this.ended = true;
-      this.physics.world.timeScale = 2; this.cameras.main.zoomTo(1.2, 800);
+      this.physics.world.timeScale = 2; this.cameras.main.zoomTo(1.2, 800); Music.stop();
       Bridge.haptic('damage');
       const ids = [...this.defeated]; this.defeated = new Set();
-      this.time.delayedCall(1500, () => { this.physics.world.timeScale = 1; hud().showPanel('defeat'); });
-      try { const r = await report(this.stage, 'defeat', ids); G.balance = r.profile.coins; G.pending = 0; G.summary.coins += r.coins_earned; G.summary.xp += r.xp_earned; }
-      catch (_) { /* rewards for this attempt are kept in the run and retried on next clear */ }
+      this.time.delayedCall(1500, () => { this.physics.world.timeScale = 1; hud().showPanel(this.arena ? 'arena' : 'defeat'); });
+      if (this.arena) { await this.finishArena(); hud() && hud().refreshPanel(); return; }
+      try {
+        await flushQueue().catch(() => {});
+        const r = await report(this.stage, 'defeat', ids, this.stageStats());
+        G.pending = 0; applyResult(r); G.summary.synced = true;
+      } catch (e) { G.summary.syncError = G.runId ? 'Attempt rewards were not saved' : 'Offline – progress not saved'; }
       hud() && hud().refreshPanel();
     }
     swapBg(key) { if (this.bg.texture.key === key) return; const nb = coverBg(this, key, GROUND + 40).setAlpha(0).setDepth(-1); this.bg.setDepth(-2); this.tweens.add({ targets: nb, alpha: 1, duration: 1200, onComplete: () => { this.bg.destroy(); this.bg = nb; } }); this.mid.setTint(0x8a70b0); this.near.setTint(0x9a80c0); }
@@ -752,7 +965,7 @@
         const hr = t.hurtRects().find(o => hitTest(r, o.r)); if (!hr) return;
         const mult = 1 + Math.min(G.combo, 10) * 0.03;
         const res = t.hit(dmg * hr.m * mult, kb, heavy, h.x, hr.core);
-        if (res) { landed++; this.sparks.explode(heavy ? 16 : 8, h.x + h.facing * (w * 0.7), h.y - 60); G.combo++; G.comboT = 1.6; G.en = Math.min(G.maxEn, G.en + 3); }
+        if (res) { landed++; this.sparks.explode(heavy ? 16 : 8, h.x + h.facing * (w * 0.7), h.y - 60); this.bumpCombo(); G.ult = Math.min(100, G.ult + (heavy ? 3 : 1.6)); G.en = Math.min(G.maxEn, G.en + 3); }
       });
       if (heavy) { this.cameras.main.shake(160, landed ? 0.014 : 0.006); this.ring(h.x + h.facing * 60, h.y - 55, 0x00f0ff, 0.7); Sfx.play('heavy'); Bridge.haptic('heavy'); }
       else Sfx.play(landed ? 'punch' : 'dodge');
@@ -849,7 +1062,7 @@
           [() => s.special > 0, 'DODGE DASHES THROUGH ATTACKS'],
           [() => s.dodge > 0, 'GREAT! COLLECT COINS AND PUSH FORWARD  ➜'],
         ];
-        if (steps[this.tutorial][0]()) { this.setPrompt(steps[this.tutorial][1], this.tutorial === 5 ? 2500 : 0); this.tutorial++; }
+        if (steps[this.tutorial][0]()) { this.setPrompt(steps[this.tutorial][1], this.tutorial === 5 ? 2500 : 0); this.tutorial++; if (this.tutorial === 6) store.set('ld_tut', '1'); }
       }
       // enemies
       this.enemies.forEach(e => e.update(dt, h));
@@ -865,7 +1078,7 @@
         if (s.friendly) {
           this.targets().forEach(t => {
             if (s.hit.has(t)) return; const hr = t.hurtRects().find(o => hitTest(r, o.r)); if (!hr) return;
-            s.hit.add(t); t.hit(s.dmg * hr.m, 320, true, h.x, hr.core); this.explode(s.spr.x, s.spr.y, 0.4); G.combo++; G.comboT = 1.6;
+            s.hit.add(t); t.hit(s.dmg * hr.m, 320, true, h.x, hr.core); this.explode(s.spr.x, s.spr.y, 0.4); this.bumpCombo(); G.ult = Math.min(100, G.ult + 2);
           });
           // blast destroys enemy bolts
           this.shots.forEach(o => { if (!o.friendly && !o.wave && !o.dead && Phaser.Math.Distance.Between(o.spr.x, o.spr.y, s.spr.x, s.spr.y) < 40) { o.dead = true; this.sparks.explode(5, o.spr.x, o.spr.y); } });
@@ -895,6 +1108,17 @@
         this.debrisZone.t -= dt;
         if (this.debrisZone.t <= 0) { this.debrisZone.t = 1.5; this.debris(h.x + Phaser.Math.Between(-40, 220)); if (!this.debrisWarned) { this.debrisWarned = true; this.setPrompt('FALLING DEBRIS — WATCH THE MARKERS!', 2200); } }
       }
+      // heal orbs
+      this.orbs = this.orbs.filter(o => {
+        o.t -= dt;
+        if (Math.abs(h.x - o.o.x) < 44 && h.y > GROUND - 140 && !h.dead) {
+          G.hp = Math.min(G.maxHp, G.hp + o.amount); Sfx.play('heal'); this.floatText(h.x, h.y - 130, '+' + o.amount + ' HP', '#00FF66');
+          this.ring(h.x, h.y - 50, 0x00ff66, 1.2); o.o.destroy(); o.plus.destroy(); return false;
+        }
+        if (o.t <= 0) { o.o.destroy(); o.plus.destroy(); return false; }
+        if (o.t < 3) o.o.setAlpha(Math.floor(o.t * 6) % 2 ? 0.3 : 1);
+        return true;
+      });
       // coins
       this.coins = this.coins.filter(c => {
         if (!c.active) return false;
@@ -941,13 +1165,18 @@
       const pb = this.add.circle(W - 46, 36, 24, 0x1a0d26, 0.7).setStrokeStyle(2, 0x00f0ff).setInteractive();
       this.add.rectangle(W - 52, 36, 5, 18, 0xffffff); this.add.rectangle(W - 40, 36, 5, 18, 0xffffff);
       pb.on('pointerdown', () => this.pauseGame());
-      // controls
+      this.waveTxt = txt(this, W - 200, 62, '', 22, '#ff4fb0').setOrigin(0.5, 0);
+      this.ultLabel = txt(this, 94, 64, 'NOVA', 13, '#FFD35A');
+      // controls (mirrored for left-handed players)
+      const mx = x => G.leftHanded ? W - x : x;
+      this.joyHome = { x: mx(140), y: 420 };
       const B = [
-        { id: 'punch', label: 'PUNCH', x: W - 92, y: 438, r: 50, col: 0x00f0ff },
-        { id: 'jump', label: 'JUMP', x: W - 206, y: 476, r: 40, col: 0x00ff66 },
-        { id: 'heavy', label: 'HEAVY', x: W - 200, y: 366, r: 38, col: 0xffb700 },
-        { id: 'special', label: 'SPECIAL', x: W - 92, y: 318, r: 38, col: 0xe6007a },
-        { id: 'dodge', label: 'DODGE', x: W - 300, y: 470, r: 32, col: 0x9d00ff },
+        { id: 'punch', label: 'PUNCH', x: mx(W - 92), y: 438, r: 50, col: 0x00f0ff },
+        { id: 'jump', label: 'JUMP', x: mx(W - 206), y: 476, r: 40, col: 0x00ff66 },
+        { id: 'heavy', label: 'HEAVY', x: mx(W - 200), y: 366, r: 38, col: 0xffb700 },
+        { id: 'special', label: 'SPECIAL', x: mx(W - 92), y: 318, r: 38, col: 0xe6007a },
+        { id: 'dodge', label: 'DODGE', x: mx(W - 300), y: 470, r: 32, col: 0x9d00ff },
+        { id: 'nova', label: 'NOVA', x: mx(W - 200), y: 258, r: 40, col: 0xffd35a },
       ];
       this.btns = B.map(b => {
         const c = this.add.container(b.x, b.y);
@@ -956,29 +1185,30 @@
         const t = txt(this, 0, 0, b.label, b.r > 45 ? 20 : 15, '#ffffff').setOrigin(0.5);
         c.add([circ, inner, t]); b.c = c; b.inner = inner; return b;
       });
-      this.joyBase = { x: 140, y: 420 };
-      this.joyRing = this.add.circle(140, 420, 72, 0x1a0d26, 0.35).setStrokeStyle(3, 0x00f0ff, 0.6);
-      this.joyKnob = this.add.circle(140, 420, 32, 0x00f0ff, 0.45).setStrokeStyle(2, 0xffffff, 0.8);
+      this.nova = this.btns[5]; this.nova.c.setVisible(false);
+      this.joyBase = Object.assign({}, this.joyHome);
+      this.joyRing = this.add.circle(this.joyHome.x, 420, 72, 0x1a0d26, 0.35).setStrokeStyle(3, 0x00f0ff, 0.6);
+      this.joyKnob = this.add.circle(this.joyHome.x, 420, 32, 0x00f0ff, 0.45).setStrokeStyle(2, 0xffffff, 0.8);
       this.joyPtr = null; this.ptrMap = {};
       this.input.on('pointerdown', p => this.down(p));
       this.input.on('pointermove', p => this.move(p));
       this.input.on('pointerup', p => this.up(p));
       this.input.on('pointerupoutside', p => this.up(p));
       if (this.input.keyboard) {
-        this.keys = this.input.keyboard.addKeys('LEFT,RIGHT,A,D,SPACE,W,UP,J,K,L,SHIFT,P,ESC');
+        this.keys = this.input.keyboard.addKeys('LEFT,RIGHT,A,D,SPACE,W,UP,J,K,L,U,SHIFT,P,ESC');
         const k = this.keys;
-        [[k.SPACE, 'jump'], [k.W, 'jump'], [k.UP, 'jump'], [k.J, 'punch'], [k.K, 'heavy'], [k.L, 'special'], [k.SHIFT, 'dodge']].forEach(([key, id]) => key.on('down', () => { Sfx.init(); if (!this.panel) Ctl[id] = true; }));
+        [[k.SPACE, 'jump'], [k.W, 'jump'], [k.UP, 'jump'], [k.J, 'punch'], [k.K, 'heavy'], [k.L, 'special'], [k.SHIFT, 'dodge'], [k.U, 'nova']].forEach(([key, id]) => key.on('down', () => { Sfx.init(); if (!this.panel) Ctl[id] = true; }));
         k.P.on('down', () => this.onBack()); k.ESC.on('down', () => this.onBack());
       }
       this.panel = null; this.bannerObjs = [];
     }
     reset() { this.hidePanel(); Ctl.mx = 0; Ctl.clearEdges(); this.releaseJoy(); }
-    btnAt(x, y) { return this.btns.find(b => Phaser.Math.Distance.Between(x, y, b.x, b.y) < b.r + 14); }
+    btnAt(x, y) { return this.btns.find(b => b.c.visible && Phaser.Math.Distance.Between(x, y, b.x, b.y) < b.r + 14); }
     down(p) {
       Sfx.init(); if (this.panel) return;
       const b = this.btnAt(p.x, p.y);
       if (b) { this.ptrMap[p.id] = b; Ctl[b.id] = true; b.c.setScale(0.88); b.inner.setFillStyle(b.col, 0.45); Bridge.haptic('tap'); return; }
-      if (p.x < W * 0.5 && p.y > 110 && this.joyPtr === null) {
+      if ((G.leftHanded ? p.x > W * 0.5 : p.x < W * 0.5) && p.y > 110 && this.joyPtr === null) {
         this.joyPtr = p.id; this.joyBase = { x: p.x, y: p.y }; this.joyRing.setPosition(p.x, p.y); this.joyKnob.setPosition(p.x, p.y); this.joyRing.setAlpha(1);
       }
     }
@@ -992,12 +1222,46 @@
       if (p.id === this.joyPtr) this.releaseJoy();
       const b = this.ptrMap[p.id]; if (b) { b.c.setScale(1); b.inner.setFillStyle(b.col, 0.12); delete this.ptrMap[p.id]; }
     }
-    releaseJoy() { this.joyPtr = null; Ctl.mx = 0; this.joyBase = { x: 140, y: 420 }; this.joyRing && this.joyRing.setPosition(140, 420).setAlpha(0.7); this.joyKnob && this.joyKnob.setPosition(140, 420); }
+    releaseJoy() { const j = this.joyHome || { x: 140, y: 420 }; this.joyPtr = null; Ctl.mx = 0; this.joyBase = { x: j.x, y: j.y }; this.joyRing && this.joyRing.setPosition(j.x, j.y).setAlpha(0.7); this.joyKnob && this.joyKnob.setPosition(j.x, j.y); }
     coinPulse() { if (!this.g) return; this.tweens.add({ targets: this.coinTxt, scale: 1.3, yoyo: true, duration: 120 }); }
     toast(s) {
       if (!this.g) return;
       const t = txt(this, W / 2, 110, s, 20, '#00FF66').setOrigin(0.5).setAlpha(0);
       this.tweens.add({ targets: t, alpha: 1, y: 100, duration: 250, hold: 1800, yoyo: true, onComplete: () => t.destroy() });
+    }
+    rankPop(label, col) {
+      if (!this.g) return;
+      const t = txt(this, W / 2, 196, label, 54, col).setOrigin(0.5).setScale(0.2).setAngle(-6).setDepth(50);
+      this.tweens.add({ targets: t, scale: 1, duration: 260, ease: 'Back.easeOut' });
+      this.tweens.add({ targets: t, alpha: 0, y: 170, delay: 700, duration: 350, onComplete: () => t.destroy() });
+    }
+    starBurst(n) {
+      if (!this.g || !n) return;
+      for (let i = 0; i < 3; i++) {
+        const on = i < n, st = txt(this, W / 2 - 70 + i * 70, 300, '★', 64, on ? '#FFD35A' : '#3a2a4a').setOrigin(0.5).setScale(0).setDepth(60);
+        this.tweens.add({ targets: st, scale: 1, delay: 300 + i * 260, duration: 300, ease: 'Back.easeOut', onStart: () => on && Sfx.play('star') });
+        this.tweens.add({ targets: st, alpha: 0, delay: 2600, duration: 400, onComplete: () => st.destroy() });
+      }
+    }
+    levelUp(l) {
+      if (!this.g) return;
+      Sfx.play('levelup'); Bridge.haptic('success');
+      const c = this.add.container(W / 2, 140).setDepth(70).setScale(0.3).setAlpha(0);
+      c.add(this.add.rectangle(0, 0, 360, 70, 0x1a0d26, 0.92).setStrokeStyle(3, 0xffd35a));
+      c.add(txt(this, 0, -12, 'LEVEL UP!', 34, '#FFD35A').setOrigin(0.5));
+      c.add(txt(this, 0, 20, 'HERO LEVEL ' + l + '  ·  +' + (100 * l) + ' COINS', 16, '#ffffff').setOrigin(0.5));
+      this.tweens.add({ targets: c, scale: 1, alpha: 1, duration: 350, ease: 'Back.easeOut' });
+      this.tweens.add({ targets: c, alpha: 0, y: 110, delay: 1800, duration: 400, onComplete: () => c.destroy() });
+    }
+    achievement(a) {
+      if (!this.g) return;
+      Sfx.play('star');
+      const c = this.add.container(W + 200, 120).setDepth(70);
+      c.add(this.add.rectangle(0, 0, 340, 64, 0x1a0d26, 0.94).setStrokeStyle(2, 0x00f0ff));
+      c.add(txt(this, -160, -24, '🏆 ACHIEVEMENT UNLOCKED', 14, '#00F0FF'));
+      c.add(txt(this, -160, -4, a.name + '  +' + a.coins, 22, '#ffffff'));
+      this.tweens.add({ targets: c, x: W - 185, duration: 400, ease: 'Cubic.easeOut' });
+      this.tweens.add({ targets: c, x: W + 200, delay: 2300, duration: 350, onComplete: () => c.destroy() });
     }
     banner(a, b) {
       if (!this.g) return;
@@ -1017,9 +1281,9 @@
     pauseGame() {
       if (this.panel || !this.scene.isActive('Main')) return;
       const m = this.scene.get('Main'); if (m.ended) return;
-      this.scene.pause('Main'); this.reset(); this.showPanel('pause');
+      this.scene.pause('Main'); this.reset(); this.showPanel('pause'); Music.stop();
     }
-    resumeGame() { this.hidePanel(); this.scene.resume('Main'); }
+    resumeGame() { this.hidePanel(); this.scene.resume('Main'); Music.start(); }
     hidePanel() { if (this.panel) { this.panel.c.destroy(); this.panel = null; } }
     showPanel(kind) {
       this.hidePanel();
@@ -1031,7 +1295,7 @@
       g.lineStyle(3, kind === 'defeat' ? 0xff003c : kind === 'victory' ? 0xffb700 : 0x00f0ff, 1).strokeRoundedRect(px, py, pw, ph, 16);
       c.add(g);
       this.panel = { kind, c, body: null };
-      const title = { pause: 'PAUSED', defeat: 'DEFEATED', victory: 'MISSION COMPLETE' }[kind];
+      const title = { pause: 'PAUSED', defeat: 'DEFEATED', victory: 'MISSION COMPLETE', arena: 'ARENA OVER' }[kind];
       const tt = txt(this, W / 2, py + 22, title, 44, kind === 'defeat' ? '#FF003C' : kind === 'victory' ? '#FFB700' : '#00F0FF').setOrigin(0.5, 0);
       c.add(tt);
       if (kind === 'victory') { tt.setScale(0.4); this.tweens.add({ targets: tt, scale: 1, duration: 500, ease: 'Back.easeOut' }); }
@@ -1052,27 +1316,33 @@
         };
         body.setY(py + 80);
         b1('RESUME', py + 190, () => this.resumeGame(), 0x00f0ff);
-        b1('RESTART STAGE', py + 252, () => { this.hidePanel(); this.scene.get('Main').scene.restart(); }, 0xffb700);
+        b1(G.mode === 'arena' ? 'RESTART ARENA' : 'RESTART STAGE', py + 252, () => { this.hidePanel(); restartRun(G.mode === 'arena' ? 1 : G.stage); }, 0xffb700);
         b1('QUIT TO MENU', py + 314, () => Bridge.send({ type: 'exit' }), 0xdbcdeb);
-      } else if (kind === 'defeat') {
-        btn('RETRY', W / 2 - 115, 0x00f0ff, () => { this.hidePanel(); this.scene.get('Main').scene.restart(); });
+      } else if (kind === 'defeat' || kind === 'arena') {
+        btn(kind === 'arena' ? 'GO AGAIN' : 'RETRY', W / 2 - 115, 0x00f0ff, () => { this.hidePanel(); restartRun(G.stage); });
         btn('MAIN MENU', W / 2 + 115, 0xdbcdeb, () => Bridge.send({ type: 'exit' }));
       } else {
         btn('CONTINUE', W / 2 - 115, 0xffb700, () => Bridge.send({ type: 'exit' }));
-        btn('REPLAY', W / 2 + 115, 0x00f0ff, () => { G.runId ? Bridge.send({ type: 'replay' }) : (G.stage = 1, G.summary = newSummary(), startGame()); });
+        btn('REPLAY', W / 2 + 115, 0x00f0ff, () => { this.hidePanel(); restartRun(1); });
       }
       this.refreshPanel();
     }
     refreshPanel() {
       if (!this.panel || !this.panel.body) return;
       const s = G.summary, k = this.panel.kind;
-      if (k === 'defeat') this.panel.body.setText('Titan Prime has fallen in Stage ' + G.stage + '.\n\nCoins secured this run: ' + s.coins + '\nXP earned: ' + s.xp + '\n\nRetry restarts from the last checkpoint.');
+      const extra = (s.levelUps.length ? '\n⬆ Level up! Hero level ' + s.levelUps[s.levelUps.length - 1] : '') +
+        (s.achievements.length ? '\n🏆 ' + s.achievements.map(a => a.name).join(', ') : '') + (s.capped ? '\nDaily coin limit reached – XP still counts' : '');
+      const sync = s.synced ? '' : s.syncError ? '\n⚠ ' + s.syncError : '\nSaving…';
+      if (k === 'defeat') this.panel.body.setText('Titan Prime has fallen in Stage ' + G.stage + '.\n\nCoins secured: ' + s.coins + '   XP: ' + s.xp +
+        '\nBest combo: x' + s.bestCombo + '\nRetry starts a fresh attempt at Stage ' + G.stage + '.' + extra + sync);
+      if (k === 'arena') this.panel.body.setText('Waves survived: ' + (s.waves || 0) + (s.newBest ? '   ★ NEW BEST!' : '   Best: ' + G.bestWave) +
+        '\nInvaders defeated: ' + s.kills + '   Best combo: x' + s.bestCombo + '\nCoins: +' + s.coins + '   XP: +' + s.xp + extra + sync);
       if (k === 'victory') {
         const t = Math.round((Date.now() - s.start) / 1000);
-        const sync = s.synced ? '' : s.syncError ? '\n⚠ ' + s.syncError : '\nSyncing rewards…';
-        this.panel.body.setText('Coins earned: ' + s.coins + (s.bonus ? '   (incl. +' + s.bonus + ' completion bonus)' : '') +
-          '\nXP earned: ' + s.xp + '\nEnemies defeated: ' + s.kills + '   Civilians saved: ' + s.civilians +
-          '\nTime: ' + Math.floor(t / 60) + 'm ' + (t % 60) + 's' + (s.synced && !s.first ? '\n(Completion bonus already claimed)' : '') + sync);
+        const stars = [1, 2, 3, 4].filter(i => s.stars[i]).map(i => 'S' + i + ' ' + '★'.repeat(s.stars[i]) + '☆'.repeat(3 - s.stars[i])).join('   ');
+        this.panel.body.setText((stars ? stars + '\n' : '') + 'Coins earned: ' + s.coins + (s.bonus ? '  (incl. +' + s.bonus + ' bonus)' : '') + '   XP: ' + s.xp +
+          '\nEnemies: ' + s.kills + '   Civilians: ' + s.civilians + '   Best combo: x' + s.bestCombo +
+          '\nTime: ' + Math.floor(t / 60) + 'm ' + (t % 60) + 's' + extra + sync);
       }
     }
     update() {
@@ -1088,6 +1358,11 @@
       g.fillStyle(0x00f0ff, 1).fillRoundedRect(94, 50, 192 * (G.en / G.maxEn), 8, 4);
       g.lineStyle(2, 0xffb700, 0.8).strokeCircle(52, 48, 34);
       const sp = this.btns[3]; sp.c.setAlpha(G.en >= 30 ? 1 : 0.45);
+      g.fillStyle(0x000000, 0.55).fillRoundedRect(130, 66, 158, 9, 4);
+      g.fillStyle(G.ult >= 100 ? 0xffffff : 0xffd35a, 1).fillRoundedRect(131, 67, 156 * (G.ult / 100), 7, 3);
+      const ready = G.ult >= 100 && !this.panel;
+      this.nova.c.setVisible(ready); if (ready) this.nova.c.setScale(1 + Math.sin(this.time.now / 120) * 0.07);
+      this.waveTxt.setText(G.mode === 'arena' && G.wave ? 'WAVE ' + G.wave : '');
       // boss
       if (G.boss) {
         const bw = Math.min(520, W * 0.46), bx = W / 2 - bw / 2;
@@ -1096,7 +1371,7 @@
         g.lineStyle(2, 0xffb700, 0.9).strokeRoundedRect(bx - 3, 70, bw + 6, 20, 6);
         this.bossName.setText(G.boss.name + '  ' + Math.ceil(G.boss.hp) + '/' + G.boss.max);
       } else this.bossName.setText('');
-      this.stageTxt.setText('STAGE ' + G.stage + ' · ' + STAGE_NAME[G.stage]);
+      this.stageTxt.setText(G.mode === 'arena' ? 'SURVIVAL ARENA · ' + DIFF[G.difficulty].label : 'STAGE ' + G.stage + ' · ' + STAGE_NAME[G.stage]);
       this.coinTxt.setText(String(G.balance + G.pending));
       this.comboTxt.setText(G.combo >= 2 ? 'x' + G.combo + ' COMBO' : '');
       this.promptTxt.setText(G.prompt);
@@ -1111,9 +1386,9 @@
     input: { activePointers: 5 }, render: { antialias: true, powerPreference: 'high-performance' }, fps: { target: 60 },
     scene: [Boot, Open, Main, Hud],
   });
-  // QA hooks (used by automated tests): window.__ld.qa.killAll() / heal()
+  // QA hooks for automated tests only: enabled by serving the page with ?qa=1. Rewards stay server-validated.
   const main = () => game.scene.getScene('Main');
-  window.__ld = { G, Ctl, game, qa: {
+  if (/[?&]qa=1\b/.test(location.search)) window.__ld = { G, Ctl, game, qa: {
     killAll() { const m = main(); m.targets().forEach(t => t.hit(99999, 100, true, m.hero.x)); },
     heal() { G.hp = G.maxHp; G.en = G.maxEn; },
     teleport(x) { main().hero.sp.x = x; },

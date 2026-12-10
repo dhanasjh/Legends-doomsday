@@ -6,13 +6,14 @@ import { api } from "@/src/api";
 import { Icon, NeonButton, Panel, TopBar } from "@/src/components/ui";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Tx = { id: string; amount: number; reason: string; created_at: string };
+type Tx = { id: string; amount: number; reason: string; kind?: string; created_at: string };
+const TX_ICON = { gameplay: "sword-cross", daily: "gift", achievement: "trophy", level: "arrow-up-bold-circle", bonus: "star-circle", spend: "tshirt-crew" } as const;
 
 export default function Wallet() {
   const s = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const q = useQuery({ queryKey: ["wallet"], queryFn: () => api<{ coins: number; transactions: Tx[] }>("/wallet") });
+  const q = useQuery({ queryKey: ["wallet"], queryFn: () => api<{ coins: number; gameplay_today: number; gameplay_cap: number; transactions: Tx[] }>("/wallet") });
 
   return (
     <View style={[s.root, { paddingTop: insets.top + spacing.sm, paddingLeft: insets.left + spacing.xl, paddingRight: insets.right + spacing.xl }]}>
@@ -22,7 +23,8 @@ export default function Wallet() {
           <Icon name="circle-multiple" size={56} color={colors.gold} />
           <Text style={s.label}>BALANCE</Text>
           <Text testID="wallet-balance-text" style={s.big}>{q.data ? q.data.coins.toLocaleString() : "—"}</Text>
-          <Text style={s.hint}>Coins are earned in missions and verified by the game server. They are non-transferable in-game currency.</Text>
+          <Text style={s.hint}>Earn coins in missions, the Survival Arena, daily supply drops, trophies and level-ups. Spend them on suits in the Armory. In-game only — never sold for real money.</Text>
+          {q.data && <Text testID="wallet-cap-text" style={s.hint}>Gameplay coins today: {q.data.gameplay_today}/{q.data.gameplay_cap}</Text>}
         </Panel>
         <View style={s.list}>
           <Text style={s.label}>TRANSACTION HISTORY</Text>
@@ -38,15 +40,15 @@ export default function Wallet() {
               keyExtractor={(t) => t.id}
               contentContainerStyle={{ paddingBottom: insets.bottom + spacing.lg, gap: spacing.sm }}
               refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { void q.refetch(); }} tintColor={colors.brandPrimary} />}
-              ListEmptyComponent={<View style={s.empty}><Icon name="safe" size={42} color={colors.muted} /><Text style={s.hint}>No transactions yet. Play Mission 01 to earn coins.</Text></View>}
+              ListEmptyComponent={<View style={s.empty}><Icon name="safe" size={42} color={colors.muted} /><Text style={s.hint}>No transactions yet. Claim your daily supply drop or play Mission 01 to earn coins.</Text></View>}
               renderItem={({ item }) => (
                 <View style={s.tx} testID={`wallet-tx-${item.id}`}>
-                  <View style={s.txIcon}><Icon name="sword-cross" size={18} color={colors.brandPrimary} /></View>
+                  <View style={s.txIcon}><Icon name={TX_ICON[(item.kind ?? "gameplay") as keyof typeof TX_ICON] ?? "sword-cross"} size={18} color={colors.brandPrimary} /></View>
                   <View style={s.flex}>
                     <Text style={s.txReason} numberOfLines={1}>{item.reason}</Text>
                     <Text style={s.hint}>{new Date(item.created_at).toLocaleString()}</Text>
                   </View>
-                  <Text style={s.txAmt}>+{item.amount}</Text>
+                  <Text style={[s.txAmt, item.amount < 0 && { color: colors.brand }]}>{item.amount < 0 ? item.amount : `+${item.amount}`}</Text>
                 </View>
               )}
             />

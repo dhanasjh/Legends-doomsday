@@ -1,25 +1,108 @@
 import { storage } from "@/src/utils/storage";
 
-const BASE = `${process.env.EXPO_PUBLIC_BACKEND_URL}/api`;
+const BACKEND_URL_ERROR =
+  "Backend URL is not configured. Set EXPO_PUBLIC_BACKEND_URL to an absolute HTTP or HTTPS URL.";
+
 export const TOKEN_KEY = "auth_token";
-export const GAME_URL = `${BASE}/game/`;
+
+export type SuitPalette = Record<string, string>;
 
 export type Profile = {
   id: string; email: string; name: string; coins: number; xp: number; level: number;
   xp_in_level: number; xp_per_level: number; unlocked_stage: number; mission_completed: boolean;
   runs_played: number; hero: { id: string; name: string; power: number; energy: number };
+  suit?: string; suit_name?: string; suit_palette?: SuitPalette; suits_owned?: string[];
+  stage_stars?: Record<string, number>; best_wave?: number; kills_total?: number;
+  achievements?: string[]; daily_available?: boolean;
 };
+
+export type AchievementGrant = { id: string; name: string; coins: number; unlocks_suit: string | null };
+export type Rewards = { level_ups: number[]; new_achievements: AchievementGrant[]; profile: Profile };
+export type DailyState = { available: boolean; day: number; reward: number; ladder: number[]; claims: number };
+export type Suit = {
+  id: string; name: string; tagline: string; price: number; palette: SuitPalette;
+  owned: boolean; unlock: string | null; unlock_name: string | null;
+};
+export type Achievement = { id: string; name: string; desc: string; coins: number; icon: string; earned: boolean };
+
+export function totalStars(p: Profile | null | undefined): number {
+  return Object.values(p?.stage_stars ?? {}).reduce((a, b) => a + b, 0);
+}
 
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+export function isProfile(value: unknown): value is Profile {
+  if (!isRecord(value) || !isRecord(value.hero)) return false;
+
+  const hero = value.hero;
+  return isNonEmptyString(value.id) &&
+    isNonEmptyString(value.email) &&
+    isNonEmptyString(value.name) &&
+    isFiniteNumber(value.coins) &&
+    isFiniteNumber(value.xp) &&
+    isFiniteNumber(value.level) &&
+    isFiniteNumber(value.xp_in_level) &&
+    isFiniteNumber(value.xp_per_level) &&
+    isFiniteNumber(value.unlocked_stage) &&
+    typeof value.mission_completed === "boolean" &&
+    isFiniteNumber(value.runs_played) &&
+    isNonEmptyString(hero.id) &&
+    isNonEmptyString(hero.name) &&
+    isFiniteNumber(hero.power) &&
+    isFiniteNumber(hero.energy);
+}
+
+function getApiBase(): string {
+  const configuredUrl = process.env.EXPO_PUBLIC_BACKEND_URL?.trim();
+  if (!configuredUrl) throw new ApiError(0, BACKEND_URL_ERROR);
+
+  let url: URL;
+  try {
+    url = new URL(configuredUrl);
+  } catch {
+    throw new ApiError(0, BACKEND_URL_ERROR);
+  }
+
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new ApiError(0, BACKEND_URL_ERROR);
+  }
+
+  const path = url.pathname.replace(/\/+$/, "");
+  return `${url.origin}${path}/api`;
+}
+
+export function getGameUrl(): string {
+  return `${getApiBase()}/game/`;
+}
+
+export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const base = getApiBase();
   const token = await storage.secureGet(TOKEN_KEY, null);
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, {
+    res = await fetch(`${base}${path}`, {
       method: opts.method ?? "GET",
       headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -27,10 +110,37 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   } catch {
     throw new ApiError(0, "No connection. Check your internet and try again.");
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const d = (data as any).detail;
-    throw new ApiError(res.status, typeof d === "string" ? d : Array.isArray(d) ? d[0]?.msg ?? "Invalid input" : "Request failed");
+
+  const contentType = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json" && !contentType?.endsWith("+json")) {
+    if (res.ok) {
+      throw new ApiError(res.status, "The server returned a non-JSON response. Check the backend URL.");
+    }
+    throw new ApiError(res.status, `Request failed (${res.status})`);
   }
+
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    if (res.ok) throw new ApiError(res.status, "The server returned invalid JSON. Please try again.");
+    throw new ApiError(res.status, `Request failed (${res.status})`);
+  }
+
+  if (!res.ok) {
+    const detail = isRecord(data) ? data.detail : undefined;
+    const firstDetail = Array.isArray(detail) ? detail[0] : undefined;
+    const message = typeof detail === "string"
+      ? detail
+      : isRecord(firstDetail) && typeof firstDetail.msg === "string"
+        ? firstDetail.msg
+        : `Request failed (${res.status})`;
+    throw new ApiError(res.status, message);
+  }
+
+  if (!isRecord(data) || Object.keys(data).length === 0) {
+    throw new ApiError(res.status, "The server returned an invalid API response.");
+  }
+
   return data as T;
 }

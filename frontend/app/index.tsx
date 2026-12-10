@@ -28,7 +28,7 @@ export default function Splash() {
         <Animated.Text entering={ZoomIn.duration(700)} style={s.title}>LEGENDS: DOOMSDAY</Animated.Text>
         <Animated.Text entering={FadeInDown.delay(400).duration(600)} style={s.sub}>THE LAST ALLIANCE</Animated.Text>
         <Animated.View entering={FadeIn.delay(900).duration(700)}>
-          <Text style={s.tag}>Six Chapters. One Universe. One Final Battle.</Text>
+          <Text style={s.tag}>Mission 01: The First Invasion · Survival Arena</Text>
         </Animated.View>
       </View>
     </View>

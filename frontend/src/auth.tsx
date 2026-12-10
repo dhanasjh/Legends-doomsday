@@ -1,6 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
-import { api, ApiError, Profile, TOKEN_KEY } from "@/src/api";
+import { api, ApiError, isProfile, isRecord, Profile, TOKEN_KEY } from "@/src/api";
 import { storage } from "@/src/utils/storage";
 
 type AuthCtx = {
@@ -15,13 +15,26 @@ type AuthCtx = {
 
 const Ctx = createContext<AuthCtx | null>(null);
 
+type AuthResponse = { access_token: string; user: Profile };
+
+function isAuthResponse(value: unknown): value is AuthResponse {
+  return isRecord(value) &&
+    typeof value.access_token === "string" &&
+    value.access_token.trim().length > 0 &&
+    isProfile(value.user);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     try {
-      setUser(await api<Profile>("/auth/me"));
+      const profile = await api<unknown>("/auth/me");
+      if (!isProfile(profile)) {
+        throw new ApiError(200, "The server returned an invalid profile. Please sign in again.");
+      }
+      setUser(profile);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { await storage.secureRemove(TOKEN_KEY); setUser(null); }
     }
@@ -35,15 +48,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
   }, [refresh]);
 
-  const finish = async (r: { access_token: string; user: Profile }) => {
-    await storage.secureSet(TOKEN_KEY, r.access_token);
-    setUser(r.user);
+  const finish = async (value: unknown) => {
+    if (!isAuthResponse(value)) {
+      throw new Error("The server returned an invalid authentication response. Please try again.");
+    }
+    if (!await storage.secureSet(TOKEN_KEY, value.access_token)) {
+      throw new Error("Unable to save your session securely. Please try again.");
+    }
+    setUser(value.user);
   };
 
   const value = useMemo<AuthCtx>(() => ({
     user, loading, refresh, setUser,
-    login: async (email, password) => finish(await api("/auth/login", { method: "POST", body: { email, password } })),
-    register: async (name, email, password) => finish(await api("/auth/register", { method: "POST", body: { name, email, password } })),
+    login: async (email, password) => finish(await api<unknown>("/auth/login", { method: "POST", body: { email, password } })),
+    register: async (name, email, password) => finish(await api<unknown>("/auth/register", { method: "POST", body: { name, email, password } })),
     logout: async () => { await storage.secureRemove(TOKEN_KEY); setUser(null); },
   }), [user, loading, refresh]);
 
