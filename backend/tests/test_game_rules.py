@@ -48,5 +48,10 @@ def test_achievements():
 def test_suit_catalog():
     assert R.SUIT_BY_ID["classic"].price == 0
     for s in R.SUITS:
-        assert (s.price < 0) == (s.unlock is not None)
+        assert (s.price == -1) == (s.unlock is not None)
+        assert (s.price == -2) == (s.product is not None)
         assert s.unlock is None or s.unlock in R.ACH_BY_ID
+        assert s.product is None or R.PRODUCT_BY_ID[s.product].suit == s.id
+    for p in R.PRODUCTS:
+        assert p.suit is None or p.suit in R.SUIT_BY_ID
+        assert p.coins >= 0 and (p.coins or p.suit or p.no_ads)

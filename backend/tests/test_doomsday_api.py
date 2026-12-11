@@ -147,7 +147,7 @@ class TestDailyAndArmory:
         assert c.post("/suits/crimson/equip").status_code == 403
         assert c.post("/suits/classic/equip").status_code == 200
         suits = c.get("/suits").json()
-        assert suits["equipped"] == "classic" and len(suits["suits"]) == 7
+        assert suits["equipped"] == "classic" and len(suits["suits"]) == 8
 
     def test_wallet_and_achievements_shape(self, c):
         c.post("/daily/claim")

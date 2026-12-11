@@ -8,6 +8,8 @@ import { api, ApiError, getGameUrl, Profile } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { GameHandle, GameMsg, GameView } from "@/src/components/GameView";
 import { NeonButton } from "@/src/components/ui";
+import { adsAvailable, maybeShowInterstitial, showRewarded } from "@/src/monetization/ads";
+import { watchForReward } from "@/src/monetization/rewards";
 import { useDifficulty, useSetting } from "@/src/settings";
 import { fonts, makeStyles, spacing } from "@/src/theme";
 
@@ -67,14 +69,18 @@ export default function Game() {
       game.current?.post({
         type: "init", runId, mode: runMode, stage, balance: L.user?.coins ?? 0, bestWave,
         sound: L.sound, music: L.music, leftHanded: L.leftHanded, reduceFx: L.reduceFx, difficulty: L.difficulty,
-        suit: L.user?.suit_palette ?? null,
+        suit: L.user?.suit_palette ?? null, ads: adsAvailable(),
       });
     } catch (e) {
       setError(errorText(e, "Could not start the mission"));
     }
   }, []);
 
-  const exit = useCallback(() => {
+  const leaving = useRef(false);
+  const exit = useCallback(async () => {
+    if (leaving.current) return;
+    leaving.current = true;
+    await maybeShowInterstitial(!!live.current.user?.no_ads).catch(() => undefined);
     void refresh();
     void qc.invalidateQueries();
     if (router.canGoBack()) router.back();
@@ -95,7 +101,19 @@ export default function Game() {
     switch (m.type) {
       case "ready": void startRun(mode, startStage); break;
       case "replay": void startRun(m.mode === "arena" ? "arena" : "mission", Number(m.stage) || 1); break;
-      case "exit": exit(); break;
+      case "exit": void exit(); break;
+      case "ad": {
+        const reply = (ok: boolean, data: unknown, error?: string) => game.current?.post({ type: "result", reqId: m.reqId, ok, data, error });
+        if (m.placement === "revive") {
+          const r = await showRewarded({ userId: live.current.user?.id ?? "", customData: "revive" });
+          reply(true, { rewarded: r === "earned", reason: r });
+        } else if (m.placement === "double") {
+          const r = await watchForReward("double", String(m.runId ?? ""));
+          if (r.ok) { setUser(r.profile); reply(true, { coins: r.coins, profile: r.profile }); }
+          else reply(false, null, r.message);
+        } else reply(false, null, "Unknown ad placement");
+        break;
+      }
       case "error": setError(String(m.message)); break;
       case "haptic":
         if (!haptics) return;
@@ -110,7 +128,7 @@ export default function Game() {
         await relay(m, `/arena/${m.runId}/finish`, { waves: m.waves, kills: m.kills });
         break;
     }
-  }, [startRun, mode, startStage, exit, haptics, relay]);
+  }, [startRun, mode, startStage, exit, haptics, relay, setUser]);
 
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => { game.current?.post({ type: "back" }); return true; });
@@ -126,11 +144,11 @@ export default function Game() {
           <Text style={s.errText} testID="game-error-text">{displayError}</Text>
           <View style={s.row}>
             <NeonButton testID="game-error-retry-button" label="RETRY" onPress={() => { setError(""); game.current?.reload(); }} />
-            <NeonButton testID="game-error-back-button" label="MAIN MENU" variant="ghost" onPress={exit} />
+            <NeonButton testID="game-error-back-button" label="MAIN MENU" variant="ghost" onPress={() => { void exit(); }} />
           </View>
         </View>
       ) : gameConfig.url ? (
-        <GameView ref={game} uri={`${gameConfig.url}?v=2`} onMessage={onMessage} onLoadError={setError} />
+        <GameView ref={game} uri={`${gameConfig.url}?v=3`} onMessage={onMessage} onLoadError={setError} />
       ) : null}
     </View>
   );

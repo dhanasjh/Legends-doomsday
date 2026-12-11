@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -39,6 +40,7 @@ export default function Armory() {
   const insets = useSafeAreaInsets();
   const { user, setUser } = useAuth();
   const qc = useQueryClient();
+  const router = useRouter();
   const [msg, setMsg] = useState("");
   const q = useQuery({ queryKey: ["suits"], queryFn: () => api<{ equipped: string; suits: Suit[] }>("/suits") });
 
@@ -75,6 +77,8 @@ export default function Armory() {
                     <View style={s.badge}><Icon name="check-circle" size={18} color={colors.success} /><Text style={s.badgeText}>EQUIPPED</Text></View>
                   ) : suit.owned ? (
                     <NeonButton testID={`armory-equip-${suit.id}`} label="EQUIP" onPress={() => act.mutate({ id: suit.id, kind: "equip" })} loading={act.isPending && act.variables?.id === suit.id} />
+                  ) : suit.price === -2 ? (
+                    <NeonButton testID={`armory-store-${suit.id}`} variant="gold" icon="cart" label="STORE" onPress={() => router.push("/store")} />
                   ) : suit.price < 0 ? (
                     <View style={s.badge}><Icon name="trophy" size={18} color={colors.gold} /><Text style={s.lockText} numberOfLines={2}>Trophy: {suit.unlock_name}</Text></View>
                   ) : (

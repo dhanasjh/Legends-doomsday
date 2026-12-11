@@ -29,7 +29,7 @@ def base_url():
     port = _free_port()
     db_name = f"doomsday_test_{uuid.uuid4().hex[:8]}"
     env = {**os.environ, "MONGO_URL": os.environ.get("MONGO_URL", "mongodb://localhost:27017"), "DB_NAME": db_name,
-           "JWT_SECRET": "test-secret-" + "x" * 40, "LD_PACE_SCALE": "0.05"}
+           "JWT_SECRET": "test-secret-" + "x" * 40, "LD_PACE_SCALE": "0.05", "IAP_TEST_MODE": "1", "ADS_TRUST_CLIENT": "1"}
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "server:app", "--port", str(port), "--log-level", "warning"],
                             cwd=BACKEND, env=env)
     url = f"http://127.0.0.1:{port}"

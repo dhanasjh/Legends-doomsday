@@ -5,6 +5,8 @@
 (function () {
   'use strict';
   const H = 540, GROUND = 462, WORLD_W = 8800;
+  const AR = (window.Forge && Forge.R) || 1; // art supersampling factor
+  const ZOOM = 1.14; // closer camera while exploring; eases back to 1 in arena and boss locks
   const W = Math.round(Math.min(1300, Math.max(820, H * window.innerWidth / Math.max(1, window.innerHeight))));
   const STAGE_X = { 1: 60, 2: 2620, 3: 5640, 4: 7080 };
   const STAGE_NAME = { 1: 'CITY DEFENSE', 2: 'ALIEN ATTACK', 3: 'MINI-BOSS', 4: 'FINAL BOSS' };
@@ -52,7 +54,7 @@
     } else if (d.type === 'init') {
       G.runId = d.runId; G.stage = d.stage || 1; G.balance = d.balance || 0; G.sound = d.sound !== false; G.music = d.music !== false;
       G.mode = d.mode === 'arena' ? 'arena' : 'mission'; G.difficulty = DIFF[d.difficulty] ? d.difficulty : 'normal';
-      G.leftHanded = !!d.leftHanded; G.reduceFx = !!d.reduceFx; G.bestWave = d.bestWave || 0; G.suit = d.suit || null;
+      G.leftHanded = !!d.leftHanded; G.reduceFx = !!d.reduceFx; G.ads = !!d.ads; G.bestWave = d.bestWave || 0; G.suit = d.suit || null;
       G.summary = newSummary(); G.pending = 0; G.queue = []; G.initReceived = true;
       if (G.bootDone) startGame();
     } else if (d.type === 'pause') { hud() && hud().pauseGame(); Music.stop(); }
@@ -225,7 +227,7 @@
     return scene.add.text(x, y, s, Object.assign({ fontFamily: FONT, fontSize: size + 'px', fontStyle: 'bold', color: color || '#ffffff', stroke: '#0a0418', strokeThickness: Math.max(3, size / 7) }, extra || {}));
   }
   function coverBg(scene, key, bottom) {
-    const img = scene.add.image(W / 2, 0, key).setOrigin(0.5, 0).setScrollFactor(0);
+    const img = scene.add.image(W / 2, 0, key).setOrigin(0.5, 0).setScrollFactor(0, 1);
     const s = Math.max((W * 1.12) / img.width, bottom / img.height); img.setScale(s); img.y = bottom - img.height * s;
     return img;
   }
@@ -303,8 +305,8 @@
   class Hero {
     constructor(scene, x) {
       this.s = scene;
-      const sp = this.sp = scene.physics.add.sprite(x, GROUND - 2, 'hero', 'idle0').setOrigin(0.5, 1);
-      sp.body.setSize(36, 90); sp.body.setOffset(46, 30); sp.setGravityY(1800); sp.setCollideWorldBounds(true); sp.setDepth(10);
+      const sp = this.sp = scene.physics.add.sprite(x, GROUND - 2, 'hero', 'idle0').setOrigin(0.5, 1).setScale(1 / AR);
+      sp.body.setSize(36 * AR, 90 * AR); sp.body.setOffset(46 * AR, 30 * AR); sp.setGravityY(1800); sp.setCollideWorldBounds(true); sp.setDepth(10);
       sp.setMaxVelocity(900, 1400);
       this.facing = 1; this.jumps = 0; this.actionT = 0; this.comboStep = 0; this.comboWin = 0;
       this.cdHeavy = 0; this.cdSpecial = 0; this.cdDodge = 0; this.dodgeT = 0; this.inv = 0; this.hurtT = 0;
@@ -398,8 +400,8 @@
   class Enemy {
     constructor(scene, id, kind, x, power) {
       const k = this.k = KIND[kind]; this.s = scene; this.id = id; this.kind = kind; this.pow = power || 1;
-      const sp = this.sp = scene.physics.add.sprite(x, GROUND - 2, k.tex, 'idle0').setOrigin(0.5, 1);
-      sp.body.setSize(k.bw, k.bh); sp.body.setOffset((k.fw - k.bw) / 2, k.fw - 8 - k.bh); sp.setGravityY(1800); sp.setDragX(900); sp.setDepth(8);
+      const sp = this.sp = scene.physics.add.sprite(x, GROUND - 2, k.tex, 'idle0').setOrigin(0.5, 1).setScale(1 / AR);
+      sp.body.setSize(k.bw * AR, k.bh * AR); sp.body.setOffset((k.fw - k.bw) / 2 * AR, (k.fw - 8 - k.bh) * AR); sp.setGravityY(1800); sp.setDragX(900); sp.setDepth(8);
       if (kind === 'drone') sp.setTint(0xb8a0ff);
       this.hp = this.max = Math.round(k.hp * this.pow); this.state = 'move'; this.t = 0; this.cd = 0.6 + Math.random() * 0.8; this.cd2 = 2; this.facing = -1; this.dead = false; this.anim = '';
       scene.physics.add.collider(sp, scene.groundBody); scene.physics.add.collider(sp, scene.plats);
@@ -623,7 +625,7 @@
     create() {
       const arena = this.arena = G.mode === 'arena';
       const st = this.stage = arena ? 3 : G.stage;
-      this.ended = false; this.defeated = new Set(); this.enemies = []; this.shots = []; this.coins = []; this.hazards = []; this.missiles = []; this.orbs = [];
+      this.ended = false; this.revived = false; this.defeated = new Set(); this.enemies = []; this.shots = []; this.coins = []; this.hazards = []; this.missiles = []; this.orbs = [];
       G.ult = 0; G.wave = 0; G.stageHits = 0; this.stageT0 = Date.now(); this.lastRank = 0;
       this.triggers = []; this.waveAlive = 0; this.lockL = null; this.minX = STAGE_X[st]; this.boss = null; this.debrisZone = null;
       G.hp = G.maxHp; G.en = G.maxEn; G.boss = null; G.combo = 0; G.pending = 0; G.prompt = '';
@@ -631,10 +633,10 @@
       this.physics.world.timeScale = 1; this.tweens.timeScale = 1; this.time.timeScale = 1; this.physics.world.resume();
       this.physics.world.setBounds(this.minX, -400, WORLD_W - this.minX, H + 400);
       this.bg = coverBg(this, st >= 3 ? 'bg_boss' : 'bg_city', GROUND + 40);
-      this.mid = this.add.tileSprite(0, GROUND - 290, W, 340, 'city_mid').setOrigin(0).setScrollFactor(0).setAlpha(0.6);
-      this.near = this.add.tileSprite(0, GROUND - 250, W, 260, 'city_near').setOrigin(0).setScrollFactor(0);
+      this.mid = this.add.tileSprite(0, GROUND - 290, W, 340, 'city_mid').setOrigin(0).setScrollFactor(0, 1).setTileScale(1 / AR).setAlpha(0.75);
+      this.near = this.add.tileSprite(0, GROUND - 250, W, 260, 'city_near').setOrigin(0).setScrollFactor(0, 1).setTileScale(1 / AR);
       if (st >= 3) { this.mid.setTint(0x8a70b0); this.near.setTint(0x9a80c0); }
-      this.add.tileSprite(0, GROUND - 12, WORLD_W, H - GROUND + 12, 'ground').setOrigin(0).setDepth(2);
+      this.add.tileSprite(0, GROUND - 12, WORLD_W, H - GROUND + 12, 'ground').setOrigin(0).setTileScale(1 / AR).setDepth(2);
       const gb = this.add.rectangle(WORLD_W / 2, GROUND + 40, WORLD_W, 80); this.physics.add.existing(gb, true); this.groundBody = gb;
       this.plats = this.physics.add.staticGroup();
       this.sparks = this.add.particles(0, 0, 'fx_spark', { speed: { min: 120, max: 420 }, lifespan: 380, scale: { start: 0.9, end: 0 }, blendMode: 'ADD', emitting: false }).setDepth(20);
@@ -646,7 +648,7 @@
       this.physics.add.collider(this.hero.sp, gb); this.physics.add.collider(this.hero.sp, this.plats);
       const cam = this.cameras.main;
       if (G.reduceFx) { cam.shake = function () { return this; }; cam.flash = function () { return this; }; }
-      cam.setBounds(this.minX, 0, WORLD_W - this.minX, H); cam.startFollow(this.hero.sp, true, 0.12, 0.12, -W * 0.12, 0);
+      cam.setZoom(ZOOM); cam.setBounds(this.minX, H - H / ZOOM, WORLD_W - this.minX, H / ZOOM); cam.startFollow(this.hero.sp, true, 0.12, 0.12, -W * 0.12, 0);
       cam.fadeIn(350);
       if (!this.scene.isActive('Hud')) this.scene.launch('Hud'); else hud().reset();
       this.scene.bringToTop('Hud');
@@ -678,10 +680,10 @@
       h.anim = ''; h.play('blast', true); h.sp.setVelocity(0, -420);
       const aura = this.add.image(h.x, h.y - 60, 'fx_glow').setTint(0xffd35a).setScale(0.3).setBlendMode('ADD').setDepth(16);
       this.tweens.add({ targets: aura, scale: 3.2, alpha: 0.9, duration: 700, ease: 'Cubic.easeIn' });
-      this.physics.world.timeScale = 3; cam.zoomTo(1.15, 500);
+      this.physics.world.timeScale = 3; cam.zoomTo(this.baseZoom() * 1.15, 500);
       this.shots.forEach(o => { if (!o.friendly) o.dead = true; });
       this.time.delayedCall(750, () => {
-        Sfx.play('nova'); cam.flash(450, 255, 230, 150); cam.shake(600, 0.02); cam.zoomTo(1, 500);
+        Sfx.play('nova'); cam.flash(450, 255, 230, 150); cam.shake(600, 0.02); cam.zoomTo(this.baseZoom(), 500);
         this.physics.world.timeScale = 1; aura.destroy();
         for (let i = 0; i < 3; i++) this.time.delayedCall(i * 110, () => this.ring(h.x, h.y - 60, 0xffd35a, 6 + i * 3));
         const L = cam.scrollX - 40, R = cam.scrollX + W + 40;
@@ -698,8 +700,8 @@
     finisherSlowmo(x, y) {
       if (G.reduceFx) return;
       this.time.timeScale = 0.35; this.physics.world.timeScale = 2.8; this.tweens.timeScale = 0.35;
-      const cam = this.cameras.main; cam.zoomTo(1.12, 120);
-      setTimeout(() => { if (!this.sys || !this.sys.isActive()) return; this.time.timeScale = 1; this.physics.world.timeScale = 1; this.tweens.timeScale = 1; cam.zoomTo(1, 300); }, 520);
+      const cam = this.cameras.main; const z0 = this.baseZoom(); cam.zoomTo(z0 * 1.12, 120);
+      setTimeout(() => { if (!this.sys || !this.sys.isActive()) return; this.time.timeScale = 1; this.physics.world.timeScale = 1; this.tweens.timeScale = 1; cam.zoomTo(z0, 300); }, 520);
     }
     dropOrb(x, y, amount) {
       const o = this.add.image(x, y, 'fx_glow').setTint(0x00ff66).setScale(0.35).setBlendMode('ADD').setDepth(9);
@@ -753,8 +755,8 @@
     }
 
     /* ---------- world building ---------- */
-    crate(x, y) { const c = this.plats.create(x, y || GROUND, 'crate').setOrigin(0.5, 1).setDepth(4); c.refreshBody(); this.oneWay(c); return c; }
-    car(x) { const c = this.plats.create(x, GROUND + 4, 'car').setOrigin(0.5, 1).setDepth(4); c.refreshBody(); c.body.setSize(190, 50); c.body.y = GROUND - 56; c.body.x = x - 95; this.oneWay(c); return c; }
+    crate(x, y) { const c = this.plats.create(x, y || GROUND, 'crate').setOrigin(0.5, 1).setScale(1 / AR).setDepth(4); c.refreshBody(); this.oneWay(c); return c; }
+    car(x) { const c = this.plats.create(x, GROUND + 4, 'car').setOrigin(0.5, 1).setScale(1 / AR).setDepth(4); c.refreshBody(); c.body.setSize(190, 50); c.body.y = GROUND - 56; c.body.x = x - 95; this.oneWay(c); return c; }
     oneWay(c) { c.body.checkCollision.down = false; c.body.checkCollision.left = false; c.body.checkCollision.right = false; }
     coin(id, x, y) {
       const c = this.add.sprite(x, y, 'coin').setDepth(9).play('coin_spin'); c.cid = id;
@@ -769,7 +771,7 @@
       this.coin('s1-c5', 1260, GROUND - 40); this.coin('s1-c6', 1330, GROUND - 40);
       this.car(1560); this.coin('s1-c7', 1560, GROUND - 110);
       this.coin('s1-c8', 2250, GROUND - 170);
-      this.civs = [1120, 1190].map(x => this.add.sprite(x, GROUND + 2, 'civ', 0).setOrigin(0.5, 1).setDepth(7).setFlipX(true));
+      this.civs = [1120, 1190].map(x => this.add.sprite(x, GROUND + 2, 'civ', 0).setOrigin(0.5, 1).setScale(1 / AR).setDepth(7).setFlipX(true));
       // Stage 2
       this.coin('s2-c1', 2800, GROUND - 40); this.coin('s2-c2', 2870, GROUND - 40);
       this.fire(3020);
@@ -808,9 +810,18 @@
     lock(left) {
       this.lockL = left; const cam = this.cameras.main;
       cam.setBounds(left, 0, W, H); this.physics.world.setBounds(left, -400, W, H + 400);
+      this.zoomTo(1);
+    }
+    baseZoom() { return this.lockL == null ? ZOOM : 1; }
+    zoomTo(z) {
+      const cam = this.cameras.main; if (this.zoomTw) this.zoomTw.stop();
+      this.zoomTw = this.tweens.add({ targets: cam, zoom: z, duration: 650, ease: 'Sine.easeInOut', onComplete: () => {
+        this.zoomTw = null;
+        if (z !== 1 && this.lockL == null) cam.setBounds(this.minX, H - H / z, WORLD_W - this.minX, H / z);
+      } });
     }
     unlock() {
-      this.lockL = null; this.cameras.main.setBounds(this.minX, 0, WORLD_W - this.minX, H);
+      this.lockL = null; this.cameras.main.setBounds(this.minX, 0, WORLD_W - this.minX, H); this.zoomTo(ZOOM);
       this.physics.world.setBounds(this.minX, -400, WORLD_W - this.minX, H + 400);
     }
     wave(left, list, done, power) {
@@ -904,12 +915,12 @@
       this.shots.forEach(s => s.spr.destroy()); this.shots = [];
       this.missiles.forEach(m => { m.spr && m.spr.destroy(); m.mark && m.mark.destroy(); }); this.missiles = [];
       this.physics.world.timeScale = 2.5; this.tweens.timeScale = 0.45; this.time.timeScale = 0.6;
-      const cam = this.cameras.main; cam.zoomTo(1.18, 900); cam.shake(2600, 0.012);
+      const cam = this.cameras.main; cam.zoomTo(this.baseZoom() * 1.18, 900); cam.shake(2600, 0.012);
       this.setPrompt('');
       this.time.addEvent({ delay: 150, repeat: 16, callback: () => { this.explode(b.x + Phaser.Math.Between(-160, 160), b.hull.y + Phaser.Math.Between(-90, 70), 1.1); Sfx.play('boom'); } });
       this.time.delayedCall(2600, () => {
         cam.flash(500, 255, 255, 255); b.destroyAll(this);
-        this.physics.world.timeScale = 1; this.tweens.timeScale = 1; this.time.timeScale = 1; cam.zoomTo(1, 600);
+        this.physics.world.timeScale = 1; this.tweens.timeScale = 1; this.time.timeScale = 1; cam.zoomTo(this.baseZoom(), 600);
         this.defeated.add(b.id); G.pending += 100; G.summary.kills++;
         this.time.delayedCall(700, () => this.victory());
       });
@@ -934,6 +945,26 @@
     }
     async onPlayerDefeated() {
       if (this.ended) return; this.ended = true;
+      // one optional "second chance" per run: a rewarded video revives the hero where they fell
+      if (G.ads && G.runId && !this.revived) {
+        Music.stop(); Bridge.haptic('damage');
+        this.time.delayedCall(900, () => { this.scene.pause(); hud() && hud().showPanel('revive'); });
+        return;
+      }
+      return this.finalizeDefeat();
+    }
+    revive() {
+      this.revived = true; this.ended = false;
+      const h = this.hero; h.dead = false; h.anim = ''; h.hurtT = 0; h.inv = 2.5; h.play('idle', true);
+      G.hp = Math.round(G.maxHp * 0.6); G.en = G.maxEn;
+      this.shots.forEach(o => { if (!o.friendly) o.dead = true; });
+      this.targets().forEach(t => { if (!t.isBoss && t.sp && Math.abs(t.sp.x - h.x) < 260) t.sp.setVelocityX(Math.sign(t.sp.x - h.x || 1) * 520); });
+      this.ring(h.x, h.y - 60, 0x00f0ff, 4); this.ring(h.x, h.y - 60, 0xffd35a, 6);
+      this.cameras.main.flash(300, 160, 250, 255); Sfx.play('nova'); Bridge.haptic('success');
+      this.setPrompt('SECOND CHANCE!', 1600);
+      this.scene.resume(); Music.start();
+    }
+    async finalizeDefeat() {
       this.physics.world.timeScale = 2; this.cameras.main.zoomTo(1.2, 800); Music.stop();
       Bridge.haptic('damage');
       const ids = [...this.defeated]; this.defeated = new Set();
@@ -967,9 +998,21 @@
         const res = t.hit(dmg * hr.m * mult, kb, heavy, h.x, hr.core);
         if (res) { landed++; this.sparks.explode(heavy ? 16 : 8, h.x + h.facing * (w * 0.7), h.y - 60); this.bumpCombo(); G.ult = Math.min(100, G.ult + (heavy ? 3 : 1.6)); G.en = Math.min(G.maxEn, G.en + 3); }
       });
+      this.swoosh(h, w, heavy, landed);
       if (heavy) { this.cameras.main.shake(160, landed ? 0.014 : 0.006); this.ring(h.x + h.facing * 60, h.y - 55, 0x00f0ff, 0.7); Sfx.play('heavy'); Bridge.haptic('heavy'); }
       else Sfx.play(landed ? 'punch' : 'dodge');
       if (landed && (heavy || finisher)) { this.physics.world.pause(); this.time.delayedCall(heavy ? 70 : 40, () => this.physics.world.resume()); }
+    }
+    swoosh(h, w, heavy, landed) {
+      if (!fx()) return;
+      const x = h.x + h.facing * (18 + w * 0.45), y = h.y - 62;
+      const s = this.add.image(x, y, 'fx_slash').setBlendMode('ADD').setDepth(12).setFlipX(h.facing < 0)
+        .setScale(heavy ? 1.05 : 0.7).setAngle(h.facing * Phaser.Math.Between(-18, 14)).setTint(heavy ? 0xffe08a : 0xb8fbff);
+      this.tweens.add({ targets: s, alpha: 0, scale: s.scale * 1.25, duration: heavy ? 240 : 170, onComplete: () => s.destroy() });
+      if (landed) {
+        const st = this.add.image(h.x + h.facing * (w * 0.75), y + 2, 'fx_hitstar').setBlendMode('ADD').setDepth(21).setScale(heavy ? 0.9 : 0.55).setAngle(Phaser.Math.Between(0, 45));
+        this.tweens.add({ targets: st, alpha: 0, scale: st.scale * 1.5, duration: 180, onComplete: () => st.destroy() });
+      }
     }
     fireBlast(h) {
       const spr = this.add.image(h.x + h.facing * 50, h.y - 62, 'fx_blast').setBlendMode('ADD').setDepth(12).setFlipX(h.facing < 0);
@@ -1015,7 +1058,7 @@
     ring(x, y, tint, s) { const r = this.add.image(x, y, 'fx_ring').setScale(0.1).setTint(tint).setBlendMode('ADD').setDepth(15); this.tweens.add({ targets: r, scale: s, alpha: 0, duration: 300, onComplete: () => r.destroy() }); }
     dust(x, y, s) { this.smoke.explode(Math.round(4 * (s || 1)), x, y - 6); }
     ghost(sp, tint) {
-      const g = this.add.image(sp.x, sp.y, sp.texture.key, sp.frame.name).setOrigin(0.5, 1).setFlipX(sp.flipX).setAlpha(0.45).setTint(tint || 0x00f0ff).setBlendMode('ADD').setDepth(sp.depth - 1);
+      const g = this.add.image(sp.x, sp.y, sp.texture.key, sp.frame.name).setOrigin(0.5, 1).setScale(sp.scaleX, sp.scaleY).setFlipX(sp.flipX).setAlpha(0.45).setTint(tint || 0x00f0ff).setBlendMode('ADD').setDepth(sp.depth - 1);
       this.tweens.add({ targets: g, alpha: 0, duration: 260, onComplete: () => g.destroy() });
     }
     telegraph(x, y) { const g = this.add.image(x, y, 'fx_glow').setTint(0xff2d7a).setScale(0.2).setBlendMode('ADD').setDepth(13); this.tweens.add({ targets: g, scale: 0.7, alpha: 0, duration: 450, onComplete: () => g.destroy() }); }
@@ -1038,7 +1081,7 @@
       this.defeated.add(c.cid); G.pending += LOCAL_REWARD.coin; Sfx.play('coin'); this.sparks.explode(6, c.x, c.y);
       this.tweens.killTweensOf(c);
       const cam = this.cameras.main;
-      this.tweens.add({ targets: c, x: cam.scrollX + W - 150, y: cam.scrollY + 30, scale: 0.6, duration: 450, ease: 'Quad.easeIn', onComplete: () => { c.destroy(); hud() && hud().coinPulse(); } });
+      this.tweens.add({ targets: c, x: cam.worldView.x + (W - 170) / cam.zoom, y: cam.worldView.y + 34 / cam.zoom, scale: 0.6, duration: 450, ease: 'Quad.easeIn', onComplete: () => { c.destroy(); hud() && hud().coinPulse(); } });
       this.floatText(c.x, c.y - 20, '+2', '#FFB700');
     }
 
@@ -1154,7 +1197,7 @@
     create() {
       this.input.addPointer(4);
       this.g = this.add.graphics();
-      this.add.image(52, 48, 'portrait').setScale(0.95);
+      this.add.image(52, 48, 'portrait').setScale(0.95 / AR);
       this.stageTxt = txt(this, W / 2, 14, '', 20, '#DBCDEB').setOrigin(0.5, 0);
       this.coinIcon = this.add.sprite(W - 170, 34, 'coin').play('coin_spin');
       this.coinTxt = txt(this, W - 150, 20, '0', 26, '#FFB700');
@@ -1289,13 +1332,13 @@
       this.hidePanel();
       const c = this.add.container(0, 0).setDepth(100);
       c.add(this.add.rectangle(0, 0, W, H, 0x05020a, 0.72).setOrigin(0).setInteractive());
-      const pw = 520, ph = 380, px = W / 2 - pw / 2, py = H / 2 - ph / 2;
+      const pw = 520, ph = kind === 'revive' ? 350 : G.ads ? 410 : 380, px = W / 2 - pw / 2, py = H / 2 - ph / 2;
       const g = this.add.graphics();
       g.fillStyle(0x1a0d26, 0.95).fillRoundedRect(px, py, pw, ph, 16);
-      g.lineStyle(3, kind === 'defeat' ? 0xff003c : kind === 'victory' ? 0xffb700 : 0x00f0ff, 1).strokeRoundedRect(px, py, pw, ph, 16);
+      g.lineStyle(3, kind === 'defeat' || kind === 'revive' ? 0xff003c : kind === 'victory' ? 0xffb700 : 0x00f0ff, 1).strokeRoundedRect(px, py, pw, ph, 16);
       c.add(g);
       this.panel = { kind, c, body: null };
-      const title = { pause: 'PAUSED', defeat: 'DEFEATED', victory: 'MISSION COMPLETE', arena: 'ARENA OVER' }[kind];
+      const title = { pause: 'PAUSED', defeat: 'DEFEATED', victory: 'MISSION COMPLETE', arena: 'ARENA OVER', revive: 'SECOND CHANCE' }[kind];
       const tt = txt(this, W / 2, py + 22, title, 44, kind === 'defeat' ? '#FF003C' : kind === 'victory' ? '#FFB700' : '#00F0FF').setOrigin(0.5, 0);
       c.add(tt);
       if (kind === 'victory') { tt.setScale(0.4); this.tweens.add({ targets: tt, scale: 1, duration: 500, ease: 'Back.easeOut' }); }
@@ -1318,6 +1361,22 @@
         b1('RESUME', py + 190, () => this.resumeGame(), 0x00f0ff);
         b1(G.mode === 'arena' ? 'RESTART ARENA' : 'RESTART STAGE', py + 252, () => { this.hidePanel(); restartRun(G.mode === 'arena' ? 1 : G.stage); }, 0xffb700);
         b1('QUIT TO MENU', py + 314, () => Bridge.send({ type: 'exit' }), 0xdbcdeb);
+      } else if (kind === 'revive') {
+        let left = 8, busy = false;
+        const m = this.scene.get('Main');
+        const giveUp = () => { if (!this.panel || this.panel.kind !== 'revive') return; this.hidePanel(); m.scene.resume(); m.finalizeDefeat(); };
+        const tick = () => { if (busy || !this.panel || this.panel.kind !== 'revive') return;
+          body.setText('Titan Prime is down!\nWatch a short video to get back up\nwith 60% health and full energy.\n\nContinuing in ' + left + 's…');
+          if (left-- <= 0) giveUp(); else this.time.delayedCall(1000, tick); };
+        tick();
+        btn('▶ REVIVE', W / 2 - 115, 0x00f0ff, async () => {
+          if (busy) return; busy = true; body.setText('Loading video…');
+          let r = null; try { r = await Bridge.request({ type: 'ad', placement: 'revive' }, 120000); } catch (_) { r = null; }
+          if (r && r.rewarded) { this.hidePanel(); m.revive(); }
+          else { body.setText(r && r.reason === 'dismissed' ? 'Video skipped – no revive this time.' : 'No video available right now.'); this.time.delayedCall(1300, giveUp); }
+        }, 'revive');
+        btn('GIVE UP', W / 2 + 115, 0xdbcdeb, () => { if (!busy) giveUp(); });
+        return;
       } else if (kind === 'defeat' || kind === 'arena') {
         btn(kind === 'arena' ? 'GO AGAIN' : 'RETRY', W / 2 - 115, 0x00f0ff, () => { this.hidePanel(); restartRun(G.stage); });
         btn('MAIN MENU', W / 2 + 115, 0xdbcdeb, () => Bridge.send({ type: 'exit' }));
@@ -1333,6 +1392,7 @@
       const extra = (s.levelUps.length ? '\n⬆ Level up! Hero level ' + s.levelUps[s.levelUps.length - 1] : '') +
         (s.achievements.length ? '\n🏆 ' + s.achievements.map(a => a.name).join(', ') : '') + (s.capped ? '\nDaily coin limit reached – XP still counts' : '');
       const sync = s.synced ? '' : s.syncError ? '\n⚠ ' + s.syncError : '\nSaving…';
+      if (G.ads && G.runId && s.synced && s.coins > 0 && !this.panel.dbl && (k === 'victory' || k === 'defeat' || k === 'arena')) this.doubleButton();
       if (k === 'defeat') this.panel.body.setText('Titan Prime has fallen in Stage ' + G.stage + '.\n\nCoins secured: ' + s.coins + '   XP: ' + s.xp +
         '\nBest combo: x' + s.bestCombo + '\nRetry starts a fresh attempt at Stage ' + G.stage + '.' + extra + sync);
       if (k === 'arena') this.panel.body.setText('Waves survived: ' + (s.waves || 0) + (s.newBest ? '   ★ NEW BEST!' : '   Best: ' + G.bestWave) +
@@ -1344,6 +1404,29 @@
           '\nEnemies: ' + s.kills + '   Civilians: ' + s.civilians + '   Best combo: x' + s.bestCombo +
           '\nTime: ' + Math.floor(t / 60) + 'm ' + (t % 60) + 's' + extra + sync);
       }
+    }
+    /* Optional rewarded video on the result screen: server-verified, doubles this run's coins (capped). */
+    doubleButton() {
+      const p = this.panel, s = G.summary; if (!p || s.doubled) return;
+      const y = H / 2 + 410 / 2 - 114;
+      const b = this.add.rectangle(W / 2, y, 330, 46, 0x2a1640, 1).setStrokeStyle(2, 0xffb700, 1).setInteractive({ useHandCursor: true });
+      const t = txt(this, W / 2, y, '▶  WATCH VIDEO · ×2 COINS', 22, '#FFD35A').setOrigin(0.5);
+      this.tweens.add({ targets: [b, t], scale: 1.04, yoyo: true, repeat: -1, duration: 650, ease: 'Sine.easeInOut' });
+      p.c.add([b, t]); p.dbl = { b, t };
+      let busy = false;
+      b.on('pointerup', async () => {
+        if (busy || s.doubled) return; busy = true; t.setText('LOADING VIDEO…');
+        try {
+          const r = await Bridge.request({ type: 'ad', placement: 'double', runId: G.runId }, 120000);
+          s.doubled = true; s.coins += r.coins; if (r.profile) G.balance = r.profile.coins;
+          this.tweens.killTweensOf([b, t]); b.setScale(1); t.setScale(1);
+          t.setText('✓  +' + r.coins + ' BONUS COINS'); t.setColor('#7DFF9A'); b.disableInteractive();
+          Sfx.play('coin'); this.coinPulse && this.coinPulse(); this.refreshPanel();
+        } catch (e) {
+          busy = false; t.setText(String((e && e.error) || 'No video right now').slice(0, 34).toUpperCase());
+          this.time.delayedCall(2200, () => { if (!s.doubled && t.active) t.setText('▶  WATCH VIDEO · ×2 COINS'); });
+        }
+      });
     }
     update() {
       if (this.keys && !this.panel) {

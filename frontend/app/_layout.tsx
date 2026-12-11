@@ -9,6 +9,8 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
 import { AuthProvider, useAuth } from "@/src/auth";
+import { initAds } from "@/src/monetization/ads";
+import { initStore } from "@/src/monetization/iap";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { queryClient } from "@/src/query-client";
 import { colors } from "@/src/theme";
@@ -19,6 +21,13 @@ function AuthGate() {
   const { user, loading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  // Once signed in: ad consent + SDK init, and finish any purchase left unverified last session.
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn || Platform.OS === "web") return;
+    void initAds();
+    void initStore();
+  }, [signedIn]);
   useEffect(() => {
     const first = segments[0] as string | undefined;
     if (!loading && !user && first && first !== "login") router.replace("/login");

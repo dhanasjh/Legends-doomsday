@@ -123,9 +123,10 @@ class Suit:
     id: str
     name: str
     tagline: str
-    price: int  # 0 = free; -1 = unlocked by achievement only
+    price: int  # 0 = free; -1 = unlocked by achievement only; -2 = store exclusive (in-app purchase)
     palette: dict
     unlock: Optional[str] = None  # achievement id
+    product: Optional[str] = None  # store product id for price -2
 
 
 def _pal(armor, dark, trim, glow, visor, cape, cape_in):
@@ -148,6 +149,8 @@ SUITS: list[Suit] = [
          _pal("#b04dff", "#5e1ea8", "#7dfff4", "#ff7df0", "#e2c2ff", "#250a4a", "#5a1e9a"), unlock="perfectionist"),
     Suit("void", "Void Walker", "Worn by champions who conquered wave 15 of the Arena.", -1,
          _pal("#101018", "#05050a", "#e6007a", "#ff2d9a", "#ff6ac0", "#000000", "#2a0018"), unlock="arena_legend"),
+    Suit("nebula", "Nebula Sovereign", "Store-exclusive cosmic plate with a living starlight core.", -2,
+         _pal("#1d2a6e", "#0b1030", "#e9e3ff", "#ff9df5", "#fff0ff", "#0a0420", "#7a4dff"), product="suit_nebula"),
 ]
 SUIT_BY_ID = {s.id: s for s in SUITS}
 
@@ -214,3 +217,35 @@ def earned_achievements(u: dict) -> set[str]:
     if len(set(u.get("suits_owned") or []) | {"classic"}) >= 3:
         out.add("fashionista")
     return out
+
+
+# ----------------------------------------------------------------------------- store & ads
+@dataclass(frozen=True)
+class Product:
+    id: str
+    name: str
+    desc: str
+    consumable: bool
+    coins: int = 0
+    suit: Optional[str] = None
+    no_ads: bool = False
+    badge: str = ""
+
+
+PRODUCTS: list[Product] = [
+    Product("coins_small", "Coin Pouch", "1,200 coins for the Armory.", True, coins=1200),
+    Product("coins_medium", "Coin Chest", "3,500 coins – 15% extra value.", True, coins=3500, badge="POPULAR"),
+    Product("coins_large", "Coin Vault", "9,000 coins – 30% extra value.", True, coins=9000, badge="BEST VALUE"),
+    Product("starter_pack", "Starter Pack", "2,500 coins + the Solar Flare suit. One per account.", False,
+            coins=2500, suit="solar", badge="ONE-TIME"),
+    Product("suit_nebula", "Nebula Sovereign Suit", "Store-exclusive cosmic armor for Titan Prime.", False, suit="nebula"),
+    Product("remove_ads", "Remove Ads", "No more ads between missions. Bonus videos stay optional.", False, no_ads=True),
+]
+PRODUCT_BY_ID = {p.id: p for p in PRODUCTS}
+
+# Rewarded ads: optional videos for bonus coins. Values are bounded so ads never replace play.
+AD_DAILY_CAP = 8            # rewarded claims per user per day (all placements)
+AD_DOUBLE_MAX = 400         # most coins one "double my reward" video can add
+AD_FREE_COINS = 60          # "free coins" video in the Store
+AD_FREE_DAILY = 3           # of which at most this many are free-coin videos
+AD_PLACEMENTS = ("double", "coins")

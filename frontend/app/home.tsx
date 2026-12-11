@@ -35,6 +35,7 @@ export default function Home() {
   const arenaOpen = user.unlocked_stage >= 2 || user.mission_completed;
   const nav = [
     { id: "missions", label: "MISSIONS", icon: "sword-cross" as const, to: "/missions" as const },
+    { id: "store", label: "STORE", icon: "cart" as const, to: "/store" as const },
     { id: "armory", label: "ARMORY", icon: "tshirt-crew" as const, to: "/armory" as const },
     { id: "achievements", label: "TROPHIES", icon: "trophy" as const, to: "/achievements" as const },
     { id: "wallet", label: "WALLET", icon: "wallet" as const, to: "/wallet" as const },

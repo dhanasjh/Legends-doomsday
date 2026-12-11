@@ -7,7 +7,7 @@ import { Icon, NeonButton, Panel, TopBar } from "@/src/components/ui";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Tx = { id: string; amount: number; reason: string; kind?: string; created_at: string };
-const TX_ICON = { gameplay: "sword-cross", daily: "gift", achievement: "trophy", level: "arrow-up-bold-circle", bonus: "star-circle", spend: "tshirt-crew" } as const;
+const TX_ICON = { gameplay: "sword-cross", daily: "gift", achievement: "trophy", level: "arrow-up-bold-circle", bonus: "star-circle", spend: "tshirt-crew", purchase: "cart", ad_bonus: "play-box" } as const;
 
 export default function Wallet() {
   const s = useStyles();
@@ -23,7 +23,7 @@ export default function Wallet() {
           <Icon name="circle-multiple" size={56} color={colors.gold} />
           <Text style={s.label}>BALANCE</Text>
           <Text testID="wallet-balance-text" style={s.big}>{q.data ? q.data.coins.toLocaleString() : "—"}</Text>
-          <Text style={s.hint}>Earn coins in missions, the Survival Arena, daily supply drops, trophies and level-ups. Spend them on suits in the Armory. In-game only — never sold for real money.</Text>
+          <Text style={s.hint}>Earn coins in missions, the Survival Arena, daily supply drops, trophies and level-ups. Spend them on suits in the Armory, or top up in the Store. Virtual currency with no cash value.</Text>
           {q.data && <Text testID="wallet-cap-text" style={s.hint}>Gameplay coins today: {q.data.gameplay_today}/{q.data.gameplay_cap}</Text>}
         </Panel>
         <View style={s.list}>

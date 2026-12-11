@@ -4,8 +4,10 @@ Server-authoritative progression: the game reports what happened, `game_rules` d
 worth. Every coin movement is a ledger row with a unique `ref`, so retries never pay twice.
 """
 import asyncio
+import hashlib
 import logging
 import os
+import secrets
 import time
 from collections import defaultdict, deque
 from contextlib import suppress
@@ -18,6 +20,7 @@ import jwt
 from bson import ObjectId
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -27,6 +30,7 @@ from pymongo.errors import DuplicateKeyError
 from starlette.middleware.cors import CORSMiddleware
 
 import game_rules as R
+import monetization as M
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -47,7 +51,15 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("user_id", ASCENDING), ("kind", ASCENDING), ("day", ASCENDING)], name="user_kind_day"),
         IndexModel([("ref", ASCENDING)], name="ref", unique=True),
     ],
+    "purchases": [IndexModel([("token", ASCENDING)], name="token", unique=True),
+                  IndexModel([("user_id", ASCENDING), ("product_id", ASCENDING)], name="user_product")],
+    "ad_rewards": [IndexModel([("token", ASCENDING)], name="token", unique=True),
+                   IndexModel([("user_id", ASCENDING), ("day", ASCENDING)], name="user_day")],
 }
+if M.iap_test_mode():
+    log.warning("IAP_TEST_MODE is on: purchase tokens starting with 'test-' are accepted without Google Play.")
+if M.ads_trust_client():
+    log.warning("ADS_TRUST_CLIENT is on: rewarded ads are paid without AdMob server-side verification.")
 
 
 async def ensure_indexes() -> None:
@@ -87,6 +99,11 @@ def owned_suits(u: dict) -> set[str]:
     return set(u.get("suits_owned") or []) | {"classic"}
 
 
+def store_account(user_id: str) -> str:
+    """Stable, non-reversible account id passed to Google Play (obfuscatedAccountId) to bind purchases."""
+    return hashlib.sha256(f"ld:{user_id}".encode()).hexdigest()
+
+
 def public_profile(u: dict) -> dict:
     suit = R.SUIT_BY_ID.get(u.get("suit") or "classic", R.SUIT_BY_ID["classic"])
     xp = int(u.get("xp", 0))
@@ -106,6 +123,8 @@ def public_profile(u: dict) -> dict:
         "achievements": sorted(u.get("achievements") or []),
         "daily_available": daily["available"],
         "settings": u.get("settings") or {},
+        "no_ads": bool(u.get("no_ads")),
+        "store_account": store_account(str(u["_id"])),
     }
 
 
@@ -288,6 +307,8 @@ async def delete_account(data: DeleteIn, user: dict = Depends(current_user)):
     uid = str(user["_id"])
     await db.runs.delete_many({"user_id": uid})
     await db.transactions.delete_many({"user_id": uid})
+    await db.purchases.delete_many({"user_id": uid})
+    await db.ad_rewards.delete_many({"user_id": uid})
     await db.users.delete_one({"_id": user["_id"]})
     return {"deleted": True}
 
@@ -484,7 +505,7 @@ async def suits(user: dict = Depends(current_user)):
     return {"equipped": user.get("suit") or "classic", "suits": [{
         "id": s.id, "name": s.name, "tagline": s.tagline, "price": s.price, "palette": s.palette,
         "owned": s.id in owned, "unlock": s.unlock,
-        "unlock_name": R.ACH_BY_ID[s.unlock].name if s.unlock else None,
+        "unlock_name": R.ACH_BY_ID[s.unlock].name if s.unlock else None, "product": s.product,
     } for s in R.SUITS]}
 
 
@@ -493,6 +514,8 @@ async def buy_suit(suit_id: str, user: dict = Depends(current_user)):
     s = R.SUIT_BY_ID.get(suit_id)
     if not s:
         raise HTTPException(status_code=404, detail="Suit not found")
+    if s.price == -2:
+        raise HTTPException(status_code=403, detail="This suit is available in the Store")
     if s.price < 0:
         raise HTTPException(status_code=403, detail=f"Unlock this suit with the '{R.ACH_BY_ID[s.unlock].name}' achievement")
     if s.id in owned_suits(user):
@@ -537,6 +560,197 @@ async def wallet(user: dict = Depends(current_user)):
             "gameplay_today": await gameplay_coins_today(uid), "gameplay_cap": R.DAILY_GAMEPLAY_COIN_CAP,
             "transactions": [{"id": str(t["_id"]), "amount": int(t["amount"]), "reason": t["reason"], "kind": t.get("kind", "gameplay"),
                               "created_at": t["created_at"]} for t in docs]}
+
+
+# ----------------------------------------------------------------------------- store (in-app purchases)
+class IapIn(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    purchase_token: str = Field(min_length=8, max_length=4096)
+
+
+async def ad_usage(uid: str) -> tuple[int, int]:
+    docs = await db.ad_rewards.find({"user_id": uid, "day": today().isoformat(), "status": "claimed"}, {"placement": 1}).to_list(100)
+    return len(docs), sum(1 for d in docs if d.get("placement") == "coins")
+
+
+@api.get("/store")
+async def store(user: dict = Depends(current_user)):
+    uid = str(user["_id"])
+    owned = set(user.get("products_owned") or [])
+    used, free_used = await ad_usage(uid)
+    return {
+        "products": [{
+            "id": p.id, "name": p.name, "desc": p.desc, "consumable": p.consumable, "coins": p.coins, "badge": p.badge,
+            "suit": p.suit, "suit_palette": R.SUIT_BY_ID[p.suit].palette if p.suit else None, "no_ads": p.no_ads,
+            "owned": (not p.consumable) and p.id in owned,
+        } for p in R.PRODUCTS],
+        "no_ads": bool(user.get("no_ads")),
+        "store_account": store_account(uid),
+        "ads": {"daily_cap": R.AD_DAILY_CAP, "used_today": used, "free_coins": R.AD_FREE_COINS,
+                "free_left": max(0, min(R.AD_FREE_DAILY - free_used, R.AD_DAILY_CAP - used))},
+    }
+
+
+@api.post("/iap/verify")
+async def iap_verify(data: IapIn, user: dict = Depends(current_user)):
+    """Grant a Google Play purchase once it is verified with Google. Idempotent per purchase token."""
+    p = R.PRODUCT_BY_ID.get(data.product_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="Unknown product")
+    uid = str(user["_id"])
+
+    async def replay(doc: dict):
+        if doc["user_id"] != uid:
+            raise HTTPException(status_code=409, detail="This purchase belongs to another account")
+        return {"status": "ok", "replayed": True, "consumable": p.consumable, "coins_granted": 0,
+                "level_ups": [], "new_achievements": [], "profile": public_profile(await load_user(uid))}
+
+    existing = await db.purchases.find_one({"token": data.purchase_token})
+    if existing:
+        return await replay(existing)
+    if M.iap_test_mode() and data.purchase_token.startswith("test-"):
+        info = {"purchaseState": 0, "orderId": "TEST-" + data.purchase_token[5:21], "obfuscatedExternalAccountId": store_account(uid)}
+    else:
+        try:
+            info = await M.fetch_play_purchase(p.id, data.purchase_token)
+        except M.PlayError as e:
+            raise HTTPException(status_code=e.status, detail=e.detail)
+    state = int(info.get("purchaseState", 1))
+    if state == 2:
+        return JSONResponse(status_code=202, content={"status": "pending", "detail": "Payment is still pending"})
+    if state != 0:
+        raise HTTPException(status_code=422, detail="This purchase was cancelled or refunded")
+    acct = info.get("obfuscatedExternalAccountId")
+    if acct and acct != store_account(uid):
+        raise HTTPException(status_code=403, detail="This purchase was made from a different game account")
+    try:
+        await db.purchases.insert_one({"token": data.purchase_token, "user_id": uid, "product_id": p.id,
+                                       "order_id": info.get("orderId"), "created_at": now_iso()})
+    except DuplicateKeyError:
+        return await replay(await db.purchases.find_one({"token": data.purchase_token}))
+    xp_before = int(user.get("xp", 0))
+    granted = 0
+    if p.coins and await grant(uid, p.coins, 0, f"Store · {p.name}", f"iap:{data.purchase_token[:200]}", "purchase"):
+        granted = p.coins
+    upd: dict = {}
+    add: dict = {}
+    if p.suit:
+        add["suits_owned"] = p.suit
+    if not p.consumable:
+        add["products_owned"] = p.id
+    if add:
+        upd["$addToSet"] = add
+    if p.no_ads:
+        upd["$set"] = {"no_ads": True}
+    if upd:
+        await db.users.update_one({"_id": user["_id"]}, upd)
+    extras = await settle(uid, xp_before)
+    return {"status": "ok", "consumable": p.consumable, "coins_granted": granted, **extras, "profile": public_profile(await load_user(uid))}
+
+
+# ----------------------------------------------------------------------------- rewarded ads
+class AdIntentIn(BaseModel):
+    placement: Literal["double", "coins"]
+    run_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class AdClaimIn(BaseModel):
+    token: str = Field(min_length=8, max_length=64)
+
+
+def run_coins(run: dict) -> int:
+    if run.get("mode") == "arena":
+        return int((run.get("result") or {}).get("coins_earned", 0))
+    return sum(int(r.get("coins_earned", 0)) - int(r.get("completion_bonus", 0)) for r in (run.get("reports") or {}).values())
+
+
+@api.post("/ads/intent")
+async def ad_intent(data: AdIntentIn, user: dict = Depends(current_user)):
+    """Reserve a rewarded-ad reward. The token travels to AdMob as SSV custom data."""
+    uid = str(user["_id"])
+    used, free_used = await ad_usage(uid)
+    if used >= R.AD_DAILY_CAP:
+        raise HTTPException(status_code=429, detail="You've watched every bonus video for today")
+    if data.placement == "coins":
+        if free_used >= R.AD_FREE_DAILY:
+            raise HTTPException(status_code=429, detail="No free-coin videos left today")
+        coins = R.AD_FREE_COINS
+    else:
+        if not data.run_id:
+            raise HTTPException(status_code=422, detail="run_id is required")
+        run = await db.runs.find_one({"_id": oid(data.run_id), "user_id": uid})
+        if not run:
+            raise HTTPException(status_code=404, detail="Run not found")
+        if not run.get("finished"):
+            raise HTTPException(status_code=409, detail="Finish the run first")
+        if run.get("ad_doubled"):
+            raise HTTPException(status_code=409, detail="This reward was already doubled")
+        coins = min(run_coins(run), R.AD_DOUBLE_MAX)
+        if coins <= 0:
+            raise HTTPException(status_code=409, detail="No coins to double on this run")
+    token = secrets.token_urlsafe(18)
+    await db.ad_rewards.insert_one({"token": token, "user_id": uid, "placement": data.placement, "run_id": data.run_id,
+                                    "coins": coins, "status": "pending", "day": today().isoformat(), "created_at": now_iso()})
+    return {"token": token, "coins": coins, "user_id": uid}
+
+
+async def pay_ad_reward(doc: dict) -> tuple[str, int]:
+    """Pay a reserved ad reward exactly once. Returns (status, coins) – status 'ok', 'replayed' or an error detail."""
+    uid = doc["user_id"]
+    if (utcnow() - parse_iso(doc["created_at"])).total_seconds() > 3600:
+        return "This reward expired", 0
+    used, _ = await ad_usage(uid)
+    if used >= R.AD_DAILY_CAP:
+        return "You've watched every bonus video for today", 0
+    if not await db.ad_rewards.find_one_and_update({"_id": doc["_id"], "status": {"$in": ["pending", "verified"]}},
+                                                   {"$set": {"status": "claimed", "claimed_at": now_iso()}}):
+        return "replayed", 0
+    if doc["placement"] == "double":
+        if not await db.runs.find_one_and_update({"_id": oid(doc["run_id"]), "user_id": uid, "ad_doubled": {"$ne": True}},
+                                                 {"$set": {"ad_doubled": True}}):
+            await db.ad_rewards.update_one({"_id": doc["_id"]}, {"$set": {"status": "rejected"}})
+            return "This reward was already doubled", 0
+    reason = "Bonus video · doubled reward" if doc["placement"] == "double" else "Bonus video · free coins"
+    await grant(uid, int(doc["coins"]), 0, reason, f"ad:{doc['token']}", "ad_bonus")
+    return "ok", int(doc["coins"])
+
+
+@api.get("/ads/ssv")
+async def ad_ssv(request: Request):
+    """AdMob server-side verification callback (configure this URL on the rewarded ad unit).
+    A valid signed callback pays the reward immediately, so it never depends on the app staying open."""
+    params = await M.verify_ssv(request.url.query)
+    if params is None:
+        raise HTTPException(status_code=400, detail="Invalid signature")
+    token = params.get("custom_data", "")
+    doc = await db.ad_rewards.find_one_and_update(
+        {"token": token, "status": "pending"},
+        {"$set": {"status": "verified", "ssv_tx": params.get("transaction_id"), "verified_at": now_iso()}},
+        return_document=ReturnDocument.AFTER) if token else None
+    if doc:
+        await pay_ad_reward(doc)
+    return {"ok": True}
+
+
+@api.post("/ads/claim")
+async def ad_claim(data: AdClaimIn, user: dict = Depends(current_user)):
+    """The app polls this after the video closes. Pays directly only in ADS_TRUST_CLIENT (test) mode."""
+    uid = str(user["_id"])
+    doc = await db.ad_rewards.find_one({"token": data.token, "user_id": uid})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Unknown reward")
+    if doc["status"] == "claimed":
+        return {"status": "ok", "coins_earned": int(doc["coins"]), "profile": public_profile(await load_user(uid))}
+    if doc["status"] == "rejected":
+        raise HTTPException(status_code=409, detail="This reward was already doubled")
+    if doc["status"] == "pending" and not M.ads_trust_client():
+        return JSONResponse(status_code=202, content={"status": "pending", "detail": "Waiting for ad verification"})
+    status, coins = await pay_ad_reward(doc)
+    if status not in ("ok", "replayed"):
+        raise HTTPException(status_code=409, detail=status)
+    if status == "replayed":
+        coins = int(doc["coins"])
+    return {"status": "ok", "coins_earned": coins, "profile": public_profile(await load_user(uid))}
 
 
 app.include_router(api)

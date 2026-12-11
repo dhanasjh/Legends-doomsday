@@ -13,7 +13,7 @@ export type Profile = {
   runs_played: number; hero: { id: string; name: string; power: number; energy: number };
   suit?: string; suit_name?: string; suit_palette?: SuitPalette; suits_owned?: string[];
   stage_stars?: Record<string, number>; best_wave?: number; kills_total?: number;
-  achievements?: string[]; daily_available?: boolean;
+  achievements?: string[]; daily_available?: boolean; no_ads?: boolean; store_account?: string;
 };
 
 export type AchievementGrant = { id: string; name: string; coins: number; unlocks_suit: string | null };
@@ -21,7 +21,15 @@ export type Rewards = { level_ups: number[]; new_achievements: AchievementGrant[
 export type DailyState = { available: boolean; day: number; reward: number; ladder: number[]; claims: number };
 export type Suit = {
   id: string; name: string; tagline: string; price: number; palette: SuitPalette;
-  owned: boolean; unlock: string | null; unlock_name: string | null;
+  owned: boolean; unlock: string | null; unlock_name: string | null; product?: string | null;
+};
+export type StoreProduct = {
+  id: string; name: string; desc: string; consumable: boolean; coins: number; badge: string;
+  suit: string | null; suit_palette: SuitPalette | null; no_ads: boolean; owned: boolean;
+};
+export type StoreState = {
+  products: StoreProduct[]; no_ads: boolean; store_account: string;
+  ads: { daily_cap: number; used_today: number; free_coins: number; free_left: number };
 };
 export type Achievement = { id: string; name: string; desc: string; coins: number; icon: string; earned: boolean };
 
