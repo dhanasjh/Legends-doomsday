@@ -93,8 +93,8 @@ Unset AdMob variables fall back to Google's test ads.
 
 ## 7. Before the first Play upload: decisions only you can make
 
-1. **Package name.** It is still the scaffold id `com.emergent.lastalliance.nwwmh9`. Choose the final one (e.g. `com.<yourcompany>.legendsdoomsday`) **before the first upload**, because Play never lets it change. Update `frontend/app.json` (`android.package`) and `render.yaml` (`ANDROID_PACKAGE_NAME`).
+1. **Package name:** done, `com.legends.doomsday` (`frontend/app.json` and `render.yaml`). Use the same id when you create the Play Console app and the AdMob app.
 2. **Backend live on HTTPS** (Render + MongoDB Atlas, see DEPLOY_RENDER.md). Switch the API plan to **Starter**, so it doesn't sleep.
 3. **Upload key**, either through EAS or `keytool` (ANDROID_BUILD.md §B). Back it up.
-4. **Store listing:** privacy policy URL, Data safety (ads ID, purchase history, app interactions, email), content rating, Contains ads = Yes, In-app purchases = Yes.
+4. **Store listing:** app icon `docs/release/store-assets/play-icon-512.png` and feature graphic `docs/release/store-assets/feature-graphic-1024x500.png` are ready (regenerate with `store-assets/src/render.ps1`); add 4+ landscape screenshots, privacy policy URL, Data safety (ads ID, purchase history, app interactions, email), content rating, Contains ads = Yes, In-app purchases = Yes.
 5. **Closed testing** with 12+ testers for 14 days, required for new personal developer accounts.

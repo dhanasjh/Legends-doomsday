@@ -9,14 +9,15 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.lastalliance.nwwmh9"
+      "bundleIdentifier": "com.legends.doomsday"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundImage": "./assets/images/adaptive-icon-bg.png",
         "backgroundColor": "#0D0614"
       },
-      "package": "com.emergent.lastalliance.nwwmh9",
+      "package": "com.legends.doomsday",
       "versionCode": 3,
       "permissions": [
         "VIBRATE"
@@ -44,7 +45,7 @@
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-image.png",
-          "imageWidth": 200,
+          "imageWidth": 180,
           "resizeMode": "contain",
           "backgroundColor": "#0D0614"
         }

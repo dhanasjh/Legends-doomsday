@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<!--
+  Source for the app icon, adaptive icon, splash emblem and Play Store feature graphic.
+  Rendered with headless Edge/Chrome by docs/release/store-assets/src/render.ps1:
+    art.html?mode=icon | adaptive | adaptive-bg | splash | banner
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Rajdhani; src: url("../../../../frontend/assets/fonts/Rajdhani-Bold.ttf"); font-weight: 700; }
+  @font-face { font-family: RajdhaniSemi; src: url("../../../../frontend/assets/fonts/Rajdhani-SemiBold.ttf"); }
+  @font-face { font-family: Chivo; src: url("../../../../frontend/assets/fonts/Chivo.ttf"); }
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  .stage { position: relative; overflow: hidden; }
+  .bg-grad { position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 50% 46%, rgba(0,240,255,.22) 0%, rgba(0,240,255,0) 34%),
+      radial-gradient(circle at 50% 50%, #3b0f61 0%, #22093a 45%, #0D0614 100%); }
+  .rays { position: absolute; inset: 0; opacity: .35;
+    background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(157,0,255,.0) 0deg 9deg, rgba(157,0,255,.35) 9deg 10deg);
+    -webkit-mask: radial-gradient(circle at 50% 50%, #000 0%, transparent 70%); mask: radial-gradient(circle at 50% 50%, #000 0%, transparent 70%); }
+  .emblem { position: absolute; }
+
+  /* Feature graphic */
+  .banner-bg { position: absolute; inset: 0; background: url("../../../../frontend/assets/images/menu_hero.jpg") 78% 18% / 118% auto no-repeat; }
+  .banner-shade { position: absolute; inset: 0;
+    background: linear-gradient(90deg, rgba(13,6,20,.97) 0%, rgba(13,6,20,.9) 34%, rgba(13,6,20,.35) 58%, rgba(13,6,20,0) 72%),
+                linear-gradient(0deg, rgba(13,6,20,.75) 0%, rgba(13,6,20,0) 30%); }
+  .title { position: absolute; left: 56px; top: 118px; font-family: Rajdhani; font-weight: 700; color: #fff;
+    font-size: 112px; line-height: .86; letter-spacing: 3px; text-shadow: 0 0 22px rgba(0,240,255,.55), 0 4px 0 #3a1d54; }
+  .sub { position: absolute; left: 60px; top: 222px; font-family: Rajdhani; font-weight: 700; color: #FFB700;
+    font-size: 64px; letter-spacing: 15px; text-shadow: 0 0 18px rgba(255,183,0,.45), 0 3px 0 #332400; }
+  .rule { position: absolute; left: 60px; top: 300px; width: 380px; height: 3px;
+    background: linear-gradient(90deg, #00F0FF, rgba(0,240,255,0)); box-shadow: 0 0 12px #00F0FF; }
+  .tag { position: absolute; left: 60px; top: 320px; font-family: Chivo; color: #E6E1EE; font-size: 25px; letter-spacing: .5px; }
+  .tag b { color: #00F0FF; font-weight: 700; }
+  .badge { position: absolute; left: 60px; top: 390px; display: flex; gap: 12px; }
+  .chip { font-family: RajdhaniSemi; font-size: 22px; letter-spacing: 2px; color: #0D0614; padding: 6px 14px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<template id="emblem">
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE38A"/><stop offset=".45" stop-color="#FFB700"/><stop offset="1" stop-color="#B86E00"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2E4E8C"/><stop offset=".5" stop-color="#16274F"/><stop offset="1" stop-color="#0B1430"/>
+    </linearGradient>
+    <radialGradient id="core" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset=".35" stop-color="#9FFBFF"/><stop offset=".7" stop-color="#00F0FF"/><stop offset="1" stop-color="#00F0FF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity=".55"/></filter>
+  </defs>
+  <!-- shield: hexagonal crest -->
+  <g filter="url(#soft)">
+    <path d="M256 26 L452 120 L452 300 Q452 400 256 488 Q60 400 60 300 L60 120 Z" fill="url(#gold)"/>
+    <path d="M256 52 L428 134 L428 298 Q428 384 256 462 Q84 384 84 298 L84 134 Z" fill="url(#steel)"/>
+    <!-- armour plate seams -->
+    <path d="M256 52 L256 462" stroke="#0A1226" stroke-width="4" opacity=".55"/>
+    <path d="M84 134 L256 214 L428 134" fill="none" stroke="#5B7CC0" stroke-width="3" opacity=".45"/>
+  </g>
+  <!-- inverted triangle chest emblem -->
+  <path d="M138 160 L374 160 L256 380 Z" fill="url(#gold)"/>
+  <path d="M174 182 L338 182 L256 336 Z" fill="#0D1838"/>
+  <!-- energy core -->
+  <circle cx="256" cy="236" r="78" fill="#00F0FF" opacity=".55" filter="url(#glow)"/>
+  <circle cx="256" cy="236" r="56" fill="url(#core)"/>
+  <circle cx="256" cy="236" r="22" fill="#FFFFFF"/>
+  <!-- visor slashes -->
+  <path d="M112 104 L200 132 L196 146 L108 120 Z" fill="#00F0FF" opacity=".9"/>
+  <path d="M400 104 L312 132 L316 146 L404 120 Z" fill="#00F0FF" opacity=".9"/>
+</svg>
+</template>
+
+<div id="root"></div>
+<script>
+  const mode = new URLSearchParams(location.search).get("mode") || "icon";
+  const root = document.getElementById("root");
+  const emblem = () => document.getElementById("emblem").content.firstElementChild.cloneNode(true);
+  const stage = (w, h) => { const s = document.createElement("div"); s.className = "stage"; s.style.width = w + "px"; s.style.height = h + "px"; root.appendChild(s); return s; };
+  const place = (s, svg, size, cx, cy) => { svg.setAttribute("class", "emblem"); Object.assign(svg.style, { width: size + "px", height: size + "px", left: (cx - size / 2) + "px", top: (cy - size / 2) + "px" }); s.appendChild(svg); };
+  const add = (s, cls, html) => { const d = document.createElement("div"); d.className = cls; if (html) d.innerHTML = html; s.appendChild(d); return d; };
+
+  if (mode === "icon") {            // full-bleed square (legacy icon, Play 512 icon, favicon)
+    const s = stage(1024, 1024); add(s, "bg-grad"); add(s, "rays"); place(s, emblem(), 800, 512, 520);
+  } else if (mode === "adaptive") { // transparent foreground; Android masks to the centre ~66%
+    const s = stage(1024, 1024); place(s, emblem(), 600, 512, 516);
+  } else if (mode === "adaptive-bg") {
+    const s = stage(1024, 1024); add(s, "bg-grad"); add(s, "rays");
+  } else if (mode === "splash") {
+    const s = stage(1024, 1024); place(s, emblem(), 1000, 512, 512);
+  } else if (mode === "banner") {   // Play Store feature graphic 1024x500
+    const s = stage(1024, 500);
+    add(s, "banner-bg"); add(s, "banner-shade");
+    add(s, "title", "LEGENDS"); add(s, "sub", "DOOMSDAY"); add(s, "rule");
+    add(s, "tag", "Defend the city. <b>Become a legend.</b>");
+    const b = add(s, "badge");
+    b.innerHTML = '<span class="chip" style="background:#00F0FF">STORY MISSIONS</span>' +
+                  '<span class="chip" style="background:#FFB700">DAILY CHALLENGES</span>' +
+                  '<span class="chip" style="background:#E6007A;color:#fff">LUCKY SPIN</span>';
+  }
+</script>
+</body>
+</html>

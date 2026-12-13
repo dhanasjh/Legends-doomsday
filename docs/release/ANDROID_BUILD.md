@@ -35,7 +35,7 @@ Plain HTTP is allowed **only** because the bundled backend URL starts with `http
 
 Play requires an HTTPS backend and a signed AAB. You need to do the following first:
 
-1. **Choose the final package name.** The current one is `com.emergent.lastalliance.nwwmh9`. Change `android.package` in `frontend/app.json` *before the first upload*, because Play never allows changing it afterwards.
+1. **Package name:** `com.legends.doomsday` (set in `frontend/app.json` and `render.yaml`). Play never allows changing it after the first upload.
 2. **Deploy the backend over HTTPS** with `MONGO_URL`, `DB_NAME`, a strong random `JWT_SECRET` (≥32 characters) and `CORS_ORIGINS`, and leave `LD_PACE_SCALE` unset.
 3. **Signing:** either
    - **EAS (simplest):** run `eas login`, then `eas build -p android --profile production` with `EXPO_PUBLIC_BACKEND_URL=https://your-api`. EAS creates and stores the upload key. Or

@@ -5,6 +5,15 @@
 //   real ads until you set your own id (and EXPO_PUBLIC_ADMOB_* ad unit ids) for a release build.
 const GOOGLE_TEST_APP_ID = "ca-app-pub-3940256099942544~3347511713";
 
+// R8 strips classes that are only created by reflection. Room (used by WorkManager, which the AdMob
+// SDK pulls in) instantiates the generated *_Impl database by name; without these rules release
+// builds crash at launch with "Failed to create an instance of androidx.work.impl.WorkDatabase".
+const PROGUARD_RULES = [
+  "-keep class * extends androidx.room.RoomDatabase { <init>(); }",
+  "-keep class androidx.work.impl.WorkDatabase_Impl { *; }",
+  "-dontwarn androidx.room.paging.**",
+].join("\n");
+
 module.exports = ({ config }) => {
   const backend = process.env.EXPO_PUBLIC_BACKEND_URL || "";
   const cleartext = backend.startsWith("http://");
@@ -13,7 +22,7 @@ module.exports = ({ config }) => {
     ...config,
     plugins: [
       ...(config.plugins || []),
-      ["expo-build-properties", { android: { usesCleartextTraffic: cleartext } }],
+      ["expo-build-properties", { android: { usesCleartextTraffic: cleartext, extraProguardRules: PROGUARD_RULES } }],
       ["react-native-google-mobile-ads", { androidAppId: admobAppId, iosAppId: "ca-app-pub-3940256099942544~1458002511", delayAppMeasurementInit: true }],
       ["expo-iap", { android: { store: "play" } }],
     ],

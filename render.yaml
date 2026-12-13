@@ -22,7 +22,7 @@ services:
       - key: CORS_ORIGINS       # e.g. https://legends-doomsday-web.onrender.com
         sync: false
       - key: ANDROID_PACKAGE_NAME
-        value: com.emergent.lastalliance.nwwmh9
+        value: com.legends.doomsday
       - key: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON   # Play purchase verification (service-account key JSON)
         sync: false
 
