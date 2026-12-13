@@ -55,3 +55,33 @@ def test_suit_catalog():
     for p in R.PRODUCTS:
         assert p.suit is None or p.suit in R.SUIT_BY_ID
         assert p.coins >= 0 and (p.coins or p.suit or p.no_ads)
+
+
+def test_spin_wheel_weights_and_pick():
+    assert R.spin_pick(0.0) == 0 and R.spin_pick(0.999999) == len(R.SPIN_WHEEL) - 1
+    seen = {R.spin_pick(i / 1000) for i in range(1000)}
+    assert seen == set(range(len(R.SPIN_WHEEL)))
+    # the wheel pays around 100 coins on average: generous, but well below a coin pack
+    assert 80 <= R.spin_expected_value() <= 130
+
+
+def test_daily_challenges_rotate_and_respect_arena_lock():
+    d1, d2 = date(2026, 12, 13), date(2026, 12, 14)
+    a = R.daily_challenges_for("u1", d1, arena_open=True)
+    assert len(a) == R.DAILY_PICK and a == R.daily_challenges_for("u1", d1, arena_open=True)  # stable all day
+    days = {tuple(c.id for c in R.daily_challenges_for("u1", date(2026, 12, n), True)) for n in range(1, 15)}
+    assert len(days) > 3  # rotates
+    for n in range(1, 30):
+        assert not any(c.needs_arena for c in R.daily_challenges_for("u2", date(2026, 11, n), arena_open=False))
+    assert not any(c.needs_arena for c in R.weekly_challenges_for(False))
+    assert R.daily_challenges_for("u1", d2, True) is not None
+
+
+def test_challenge_catalog():
+    ids = [c.id for c in R.DAILY_CHALLENGES + R.WEEKLY_CHALLENGES]
+    assert len(ids) == len(set(ids))
+    metrics = {"kills", "elites", "bosses", "stage_clears", "three_stars", "runs", "arena_waves", "arena_best",
+               "gameplay_coins", "daily_claims", "spins", "dailies_done"}
+    for c in R.DAILY_CHALLENGES + R.WEEKLY_CHALLENGES:
+        assert c.metric in metrics and c.target > 0 and c.coins > 0
+    assert R.week_key(date(2026, 12, 13)) == "2026-W50"

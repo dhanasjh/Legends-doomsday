@@ -2,12 +2,13 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { Redirect, useFocusEffect, useRouter } from "expo-router";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInLeft, FadeInRight, ZoomIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, DailyState, Rewards, totalStars } from "@/src/api";
+import { api, ChallengeBoard, DailyState, Rewards, totalStars } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Bar, CoinBadge, Icon, NeonButton, Panel } from "@/src/components/ui";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -25,7 +26,9 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [dailyError, setDailyError] = useState("");
 
-  useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
+  const board = useQuery({ queryKey: ["challenges"], queryFn: () => api<ChallengeBoard>("/challenges"), enabled: !!user });
+  const refetchBoard = board.refetch;
+  useFocusEffect(useCallback(() => { void refresh(); if (user) void refetchBoard(); }, [refresh, refetchBoard, user]));
 
   if (!loading && !user) return <Redirect href="/login" />;
   if (!user) return <View style={s.root} />;
@@ -35,6 +38,8 @@ export default function Home() {
   const arenaOpen = user.unlocked_stage >= 2 || user.mission_completed;
   const nav = [
     { id: "missions", label: "MISSIONS", icon: "sword-cross" as const, to: "/missions" as const },
+    { id: "challenges", label: "CHALLENGES", icon: "target" as const, to: "/challenges" as const, badge: board.data?.claimable ? String(board.data.claimable) : "" },
+    { id: "spin", label: "LUCKY SPIN", icon: "ferris-wheel" as const, to: "/spin" as const, badge: user.spin_available ? "FREE" : "" },
     { id: "store", label: "STORE", icon: "cart" as const, to: "/store" as const },
     { id: "armory", label: "ARMORY", icon: "tshirt-crew" as const, to: "/armory" as const },
     { id: "achievements", label: "TROPHIES", icon: "trophy" as const, to: "/achievements" as const },
@@ -98,7 +103,8 @@ export default function Home() {
               {nav.map((n) => (
                 <Pressable key={n.id} testID={`home-nav-${n.id}`} onPress={() => router.push(n.to)} style={({ pressed }) => [s.navItem, pressed && s.navPressed]}>
                   <Icon name={n.icon} size={20} color={colors.brandPrimary} />
-                  <Text style={s.navText}>{n.label}</Text>
+                  <Text style={s.navText} numberOfLines={1}>{n.label}</Text>
+                  {"badge" in n && !!n.badge && <View testID={`home-nav-${n.id}-badge`} style={s.badge}><Text style={s.badgeText}>{n.badge}</Text></View>}
                 </Pressable>
               ))}
               <View style={s.heroTag}>
@@ -202,11 +208,13 @@ const useStyles = makeStyles((c) => ({
   res: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: c.glassStrong, borderRadius: radius.pill, paddingHorizontal: spacing.md, height: 36, borderWidth: 1, borderColor: c.border },
   resText: { fontFamily: fonts.display, fontSize: 18, color: c.energy },
   main: { flex: 1, flexDirection: "row", gap: spacing.xl, alignItems: "stretch" },
-  rail: { width: 180 },
+  rail: { width: 196 },
   railInner: { gap: spacing.sm, paddingBottom: spacing.sm, justifyContent: "flex-end", flexGrow: 1 },
   navItem: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 44, paddingHorizontal: spacing.lg, backgroundColor: c.glass, borderLeftWidth: 3, borderLeftColor: c.brandPrimary, borderRadius: radius.sm },
   navPressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
   navText: { fontFamily: fonts.display, fontSize: 17, color: c.onSurface, letterSpacing: 1.5 },
+  badge: { position: "absolute", top: -6, right: -6, minWidth: 22, height: 20, paddingHorizontal: 6, borderRadius: radius.pill, backgroundColor: c.brand, alignItems: "center", justifyContent: "center" },
+  badgeText: { fontFamily: fonts.display, fontSize: 12, color: c.onBrand, letterSpacing: 0.5 },
   heroTag: { marginTop: spacing.xs, paddingLeft: spacing.sm },
   heroLabel: { fontFamily: fonts.text, fontSize: 10, color: c.muted, letterSpacing: 2 },
   heroName: { fontFamily: fonts.display, fontSize: 20, color: c.gold, letterSpacing: 1.5 },

@@ -3,13 +3,13 @@ import { api, Profile } from "@/src/api";
 
 import { showRewarded } from "./ads";
 
-export type AdReward = { ok: true; coins: number; profile: Profile } | { ok: false; message: string };
+export type AdReward = { ok: true; coins: number; profile: Profile; segment?: number | null } | { ok: false; message: string };
 type Intent = { token: string; coins: number; user_id: string };
-type Claim = { status: string; coins_earned?: number; profile?: Profile };
+type Claim = { status: string; coins_earned?: number; profile?: Profile; segment?: number | null };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function watchForReward(placement: "double" | "coins", runId?: string): Promise<AdReward> {
+export async function watchForReward(placement: "double" | "coins" | "spin", runId?: string): Promise<AdReward> {
   let intent: Intent;
   try {
     intent = await api<Intent>("/ads/intent", { method: "POST", body: { placement, run_id: runId } });
@@ -23,7 +23,7 @@ export async function watchForReward(placement: "double" | "coins", runId?: stri
   for (let i = 0; i < 7; i++) {
     try {
       const r = await api<Claim>("/ads/claim", { method: "POST", body: { token: intent.token } });
-      if (r.status === "ok" && r.profile) return { ok: true, coins: r.coins_earned ?? intent.coins, profile: r.profile };
+      if (r.status === "ok" && r.profile) return { ok: true, coins: r.coins_earned ?? intent.coins, profile: r.profile, segment: r.segment };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : "Could not confirm the reward" };
     }

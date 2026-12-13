@@ -10,6 +10,7 @@ The code is finished. Until you complete the account steps below, the app runs i
 |---|---|---|
 | Rewarded video: free coins | Store, "FREE COINS" | +60 coins, 3 per day |
 | Rewarded video: ×2 coins | Mission and arena result screens | Doubles the run's coins (up to 400), once per run |
+| Rewarded video: bonus spin | Lucky Spin screen | One extra spin of the prize wheel (25–1,000 coins), 2 per day |
 | Rewarded video: second chance | When the hero falls, once per run | Revives the hero with 60% HP |
 | Interstitial (optional) | When you leave a finished run | At most one per 3 runs and 3 minutes; none in a player's first 3 runs; never shown after Remove Ads |
 | In-app purchases | Store screen (Home → STORE) | Coin Pouch 1,200, Coin Chest 3,500, Coin Vault 9,000, Starter Pack (one-time: 2,500 coins + Solar Flare suit), Nebula Sovereign suit (store exclusive), Remove Ads |

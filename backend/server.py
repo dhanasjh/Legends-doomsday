@@ -55,6 +55,7 @@ INDEXES: dict[str, list[IndexModel]] = {
                   IndexModel([("user_id", ASCENDING), ("product_id", ASCENDING)], name="user_product")],
     "ad_rewards": [IndexModel([("token", ASCENDING)], name="token", unique=True),
                    IndexModel([("user_id", ASCENDING), ("day", ASCENDING)], name="user_day")],
+    "quest_progress": [IndexModel([("user_id", ASCENDING), ("period", ASCENDING)], name="user_period", unique=True)],
 }
 if M.iap_test_mode():
     log.warning("IAP_TEST_MODE is on: purchase tokens starting with 'test-' are accepted without Google Play.")
@@ -122,6 +123,7 @@ def public_profile(u: dict) -> dict:
         "kills_total": int(u.get("kills_total", 0)),
         "achievements": sorted(u.get("achievements") or []),
         "daily_available": daily["available"],
+        "spin_available": u.get("spin_last") != today().isoformat(),
         "settings": u.get("settings") or {},
         "no_ads": bool(u.get("no_ads")),
         "store_account": store_account(str(u["_id"])),
@@ -188,6 +190,32 @@ async def settle(user_id: str, xp_before: int) -> dict:
             if await grant(user_id, a.coins, 0, f"Achievement: {a.name}", f"ach:{user_id}:{aid}", "achievement"):
                 new_ach.append({"id": aid, "name": a.name, "coins": a.coins, "unlocks_suit": suit.id if suit else None})
     return {"level_ups": level_ups, "new_achievements": new_ach}
+
+
+# ----------------------------------------------------------------------------- challenge progress
+def periods() -> tuple[str, str]:
+    d = today()
+    return f"d:{R.day_key(d)}", f"w:{R.week_key(d)}"
+
+
+async def track(user_id: str, **metrics: int) -> None:
+    """Add validated progress to today's and this week's challenge counters (never fails a request)."""
+    inc = {f"counters.{k}": int(v) for k, v in metrics.items() if v and k not in R.MAX_METRICS}
+    mx = {f"counters.{k}": int(v) for k, v in metrics.items() if v and k in R.MAX_METRICS}
+    if not inc and not mx:
+        return
+    upd: dict = {"$setOnInsert": {"created_at": now_iso()}}
+    if inc:
+        upd["$inc"] = inc
+    if mx:
+        upd["$max"] = mx
+    for period in periods():
+        try:
+            await db.quest_progress.update_one({"user_id": user_id, "period": period}, upd, upsert=True)
+        except DuplicateKeyError:  # two first writes raced on the upsert; the retry finds the row
+            await db.quest_progress.update_one({"user_id": user_id, "period": period}, upd)
+        except Exception as exc:  # pragma: no cover - progress must never break gameplay
+            log.error("track(%s): %s", period, exc)
 
 
 # ----------------------------------------------------------------------------- auth
@@ -262,7 +290,7 @@ api = APIRouter(prefix="/api")
 
 @api.get("/")
 async def root():
-    return {"message": "LEGENDS: DOOMSDAY API", "version": "1.1.0"}
+    return {"message": "LEGENDS: DOOMSDAY API", "version": "1.3.0"}
 
 
 @api.post("/auth/register")
@@ -309,6 +337,7 @@ async def delete_account(data: DeleteIn, user: dict = Depends(current_user)):
     await db.transactions.delete_many({"user_id": uid})
     await db.purchases.delete_many({"user_id": uid})
     await db.ad_rewards.delete_many({"user_id": uid})
+    await db.quest_progress.delete_many({"user_id": uid})
     await db.users.delete_one({"_id": user["_id"]})
     return {"deleted": True}
 
@@ -425,6 +454,10 @@ async def report(run_id: str, data: ReportIn, user: dict = Depends(current_user)
         first_clear = await grant(uid, R.COMPLETION_COINS, R.COMPLETION_XP, "Mission 01 completion bonus",
                                   f"complete:{uid}:{R.MISSION_ID}", "bonus")
         bonus = R.COMPLETION_COINS if first_clear else 0
+    kinds = [R.ROSTER[data.stage][i] for i in ids]
+    await track(uid, kills=kills, elites=kinds.count("elite"), bosses=kinds.count("miniboss") + kinds.count("boss"),
+                stage_clears=1 if cleared else 0, three_stars=1 if stars == 3 else 0, gameplay_coins=coins,
+                runs=1 if data.stage == run["start_stage"] else 0)
     extras = await settle(uid, xp_before)
     result = {
         "stage": data.stage, "result": data.result, "coins_earned": coins + bonus, "xp_earned": xp + (R.COMPLETION_XP if first_clear else 0),
@@ -469,6 +502,7 @@ async def arena_finish(run_id: str, data: ArenaIn, user: dict = Depends(current_
     await grant(uid, coins, xp, f"Survival Arena · wave {data.waves}", f"arena:{run_id}", "gameplay")
     prev_best = int(user.get("best_wave", 0))
     await db.users.update_one({"_id": user["_id"]}, {"$max": {"best_wave": data.waves}, "$inc": {"kills_total": data.kills}})
+    await track(uid, kills=data.kills, arena_waves=data.waves, arena_best=data.waves, runs=1, gameplay_coins=coins)
     extras = await settle(uid, xp_before)
     result = {"waves": data.waves, "coins_earned": coins, "xp_earned": xp, "capped": capped,
               "new_best": data.waves > prev_best, "best_wave": max(prev_best, data.waves), **extras}
@@ -494,8 +528,106 @@ async def daily_claim(user: dict = Depends(current_user)):
         raise HTTPException(status_code=409, detail="Today's supply drop is already claimed")
     xp_before = int(user.get("xp", 0))
     await grant(uid, st["reward"], 20, f"Daily supply drop · day {st['day']}", f"daily:{uid}:{d}", "daily")
+    await track(uid, daily_claims=1)
     extras = await settle(uid, xp_before)
     return {"coins_earned": st["reward"], "day": st["day"], **extras, "profile": public_profile(await load_user(uid))}
+
+
+# ----------------------------------------------------------------------------- challenges (daily & weekly missions)
+def arena_open(u: dict) -> bool:
+    return int(u.get("unlocked_stage", 1)) >= 2 or R.MISSION_ID in (u.get("missions_completed") or [])
+
+
+def seconds_until(end: datetime) -> int:
+    return max(0, int((end - utcnow()).total_seconds()))
+
+
+async def challenge_board(u: dict) -> dict:
+    uid, d = str(u["_id"]), today()
+    dkey, wkey = periods()
+    docs = {doc["period"]: doc async for doc in db.quest_progress.find({"user_id": uid, "period": {"$in": [dkey, wkey]}})}
+    day_doc, week_doc = docs.get(dkey) or {}, docs.get(wkey) or {}
+
+    def items(chs: list, doc: dict) -> list[dict]:
+        counters, claimed = doc.get("counters") or {}, set(doc.get("claimed") or [])
+        return [{"id": c.id, "name": c.name, "desc": c.desc, "icon": c.icon, "target": c.target,
+                 "progress": min(c.target, int(counters.get(c.metric, 0))), "coins": c.coins, "xp": c.xp,
+                 "complete": int(counters.get(c.metric, 0)) >= c.target, "claimed": c.id in claimed} for c in chs]
+
+    daily = items(R.daily_challenges_for(uid, d, arena_open(u)), day_doc)
+    weekly = items(R.weekly_challenges_for(arena_open(u)), week_doc)
+    sweep_done = all(i["claimed"] for i in daily)
+    sweep = {"coins": R.DAILY_SWEEP_COINS, "xp": R.DAILY_SWEEP_XP, "complete": sweep_done, "claimed": bool(day_doc.get("sweep"))}
+    midnight = datetime.combine(d + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+    monday = datetime.combine(d + timedelta(days=7 - d.weekday()), datetime.min.time(), tzinfo=timezone.utc)
+    claimable = sum(1 for i in daily + weekly if i["complete"] and not i["claimed"]) + (1 if sweep_done and not sweep["claimed"] else 0)
+    return {"daily": {"period": dkey, "resets_in": seconds_until(midnight), "items": daily, "sweep": sweep},
+            "weekly": {"period": wkey, "resets_in": seconds_until(monday), "items": weekly},
+            "claimable": claimable}
+
+
+@api.get("/challenges")
+async def challenges(user: dict = Depends(current_user)):
+    return await challenge_board(user)
+
+
+@api.post("/challenges/{cid}/claim")
+async def claim_challenge(cid: str, user: dict = Depends(current_user)):
+    uid = str(user["_id"])
+    board = await challenge_board(user)
+    if cid == "sweep":
+        if not board["daily"]["sweep"]["complete"]:
+            raise HTTPException(status_code=409, detail="Claim all of today's challenges first")
+        period, coins, xp, reason, field = board["daily"]["period"], R.DAILY_SWEEP_COINS, R.DAILY_SWEEP_XP, "Daily challenges · bonus chest", "sweep"
+    else:
+        found = next(((scope, i) for scope in ("daily", "weekly") for i in board[scope]["items"] if i["id"] == cid), None)
+        if not found:
+            raise HTTPException(status_code=404, detail="This challenge is not active right now")
+        scope, item = found
+        if not item["complete"]:
+            raise HTTPException(status_code=409, detail="This challenge is not complete yet")
+        period, coins, xp, reason, field = board[scope]["period"], item["coins"], item["xp"], f"Challenge · {item['name']}", None
+    # the conditional update is the lock; the ledger ref makes the payout idempotent
+    cond = {"user_id": uid, "period": period}
+    if field:
+        locked = await db.quest_progress.find_one_and_update({**cond, "sweep": {"$ne": True}}, {"$set": {"sweep": True}})
+    else:
+        locked = await db.quest_progress.find_one_and_update({**cond, "claimed": {"$ne": cid}}, {"$addToSet": {"claimed": cid}})
+    if not locked:
+        raise HTTPException(status_code=409, detail="Already claimed")
+    xp_before = int(user.get("xp", 0))
+    await grant(uid, coins, xp, reason, f"quest:{uid}:{period}:{cid}", "quest")
+    if not field and period.startswith("d:"):
+        await track(uid, dailies_done=1)
+    extras = await settle(uid, xp_before)
+    fresh = await load_user(uid)
+    return {"coins_earned": coins, "xp_earned": xp, **extras, "board": await challenge_board(fresh), "profile": public_profile(fresh)}
+
+
+# ----------------------------------------------------------------------------- lucky spin
+def wheel() -> list[dict]:
+    return [{"coins": s.coins, "label": s.label} for s in R.SPIN_WHEEL]
+
+
+@api.get("/spin")
+async def spin_state(user: dict = Depends(current_user)):
+    usage = await ad_usage(str(user["_id"]))
+    return {"wheel": wheel(), "free_available": user.get("spin_last") != today().isoformat(),
+            "ad_spins_left": ad_spins_left(usage), "ad_spins_daily": R.AD_SPIN_DAILY}
+
+
+@api.post("/spin")
+async def spin_free(user: dict = Depends(current_user)):
+    uid, d = str(user["_id"]), today().isoformat()
+    if not await db.users.find_one_and_update({"_id": user["_id"], "spin_last": {"$ne": d}}, {"$set": {"spin_last": d}}):
+        raise HTTPException(status_code=409, detail="Today's free spin is used. Come back tomorrow!")
+    index = R.spin_pick(secrets.SystemRandom().random())
+    seg = R.SPIN_WHEEL[index]
+    xp_before = int(user.get("xp", 0))
+    await grant(uid, seg.coins, 0, f"Lucky Spin · {seg.coins} coins", f"spin:{uid}:{d}", "spin")
+    await track(uid, spins=1)
+    extras = await settle(uid, xp_before)
+    return {"index": index, "coins_earned": seg.coins, **extras, "profile": public_profile(await load_user(uid))}
 
 
 # ----------------------------------------------------------------------------- armory (cosmetics only)
@@ -568,16 +700,25 @@ class IapIn(BaseModel):
     purchase_token: str = Field(min_length=8, max_length=4096)
 
 
-async def ad_usage(uid: str) -> tuple[int, int]:
+async def ad_usage(uid: str) -> dict[str, int]:
+    """Rewarded videos paid today: {"total": n, "<placement>": n, ...}."""
     docs = await db.ad_rewards.find({"user_id": uid, "day": today().isoformat(), "status": "claimed"}, {"placement": 1}).to_list(100)
-    return len(docs), sum(1 for d in docs if d.get("placement") == "coins")
+    out = {"total": len(docs)}
+    for d in docs:
+        out[d.get("placement", "?")] = out.get(d.get("placement", "?"), 0) + 1
+    return out
+
+
+def ad_spins_left(usage: dict[str, int]) -> int:
+    return max(0, min(R.AD_SPIN_DAILY - usage.get("spin", 0), R.AD_DAILY_CAP - usage["total"]))
 
 
 @api.get("/store")
 async def store(user: dict = Depends(current_user)):
     uid = str(user["_id"])
     owned = set(user.get("products_owned") or [])
-    used, free_used = await ad_usage(uid)
+    usage = await ad_usage(uid)
+    used, free_used = usage["total"], usage.get("coins", 0)
     return {
         "products": [{
             "id": p.id, "name": p.name, "desc": p.desc, "consumable": p.consumable, "coins": p.coins, "badge": p.badge,
@@ -650,7 +791,7 @@ async def iap_verify(data: IapIn, user: dict = Depends(current_user)):
 
 # ----------------------------------------------------------------------------- rewarded ads
 class AdIntentIn(BaseModel):
-    placement: Literal["double", "coins"]
+    placement: Literal["double", "coins", "spin"]
     run_id: Optional[str] = Field(default=None, max_length=64)
 
 
@@ -668,10 +809,17 @@ def run_coins(run: dict) -> int:
 async def ad_intent(data: AdIntentIn, user: dict = Depends(current_user)):
     """Reserve a rewarded-ad reward. The token travels to AdMob as SSV custom data."""
     uid = str(user["_id"])
-    used, free_used = await ad_usage(uid)
+    usage = await ad_usage(uid)
+    used, free_used = usage["total"], usage.get("coins", 0)
     if used >= R.AD_DAILY_CAP:
         raise HTTPException(status_code=429, detail="You've watched every bonus video for today")
-    if data.placement == "coins":
+    segment = None
+    if data.placement == "spin":
+        if not ad_spins_left(usage):
+            raise HTTPException(status_code=429, detail="No bonus spins left today")
+        segment = R.spin_pick(secrets.SystemRandom().random())
+        coins = R.SPIN_WHEEL[segment].coins
+    elif data.placement == "coins":
         if free_used >= R.AD_FREE_DAILY:
             raise HTTPException(status_code=429, detail="No free-coin videos left today")
         coins = R.AD_FREE_COINS
@@ -690,8 +838,10 @@ async def ad_intent(data: AdIntentIn, user: dict = Depends(current_user)):
             raise HTTPException(status_code=409, detail="No coins to double on this run")
     token = secrets.token_urlsafe(18)
     await db.ad_rewards.insert_one({"token": token, "user_id": uid, "placement": data.placement, "run_id": data.run_id,
-                                    "coins": coins, "status": "pending", "day": today().isoformat(), "created_at": now_iso()})
-    return {"token": token, "coins": coins, "user_id": uid}
+                                    "coins": coins, "segment": segment, "status": "pending", "day": today().isoformat(),
+                                    "created_at": now_iso()})
+    # a spin's prize stays hidden until the video has been watched
+    return {"token": token, "coins": 0 if segment is not None else coins, "user_id": uid}
 
 
 async def pay_ad_reward(doc: dict) -> tuple[str, int]:
@@ -699,8 +849,7 @@ async def pay_ad_reward(doc: dict) -> tuple[str, int]:
     uid = doc["user_id"]
     if (utcnow() - parse_iso(doc["created_at"])).total_seconds() > 3600:
         return "This reward expired", 0
-    used, _ = await ad_usage(uid)
-    if used >= R.AD_DAILY_CAP:
+    if (await ad_usage(uid))["total"] >= R.AD_DAILY_CAP:
         return "You've watched every bonus video for today", 0
     if not await db.ad_rewards.find_one_and_update({"_id": doc["_id"], "status": {"$in": ["pending", "verified"]}},
                                                    {"$set": {"status": "claimed", "claimed_at": now_iso()}}):
@@ -710,8 +859,11 @@ async def pay_ad_reward(doc: dict) -> tuple[str, int]:
                                                  {"$set": {"ad_doubled": True}}):
             await db.ad_rewards.update_one({"_id": doc["_id"]}, {"$set": {"status": "rejected"}})
             return "This reward was already doubled", 0
-    reason = "Bonus video · doubled reward" if doc["placement"] == "double" else "Bonus video · free coins"
+    reason = {"double": "Bonus video · doubled reward", "spin": f"Lucky Spin · bonus spin ({int(doc['coins'])} coins)"}.get(
+        doc["placement"], "Bonus video · free coins")
     await grant(uid, int(doc["coins"]), 0, reason, f"ad:{doc['token']}", "ad_bonus")
+    if doc["placement"] == "spin":
+        await track(uid, spins=1)
     return "ok", int(doc["coins"])
 
 
@@ -740,7 +892,8 @@ async def ad_claim(data: AdClaimIn, user: dict = Depends(current_user)):
     if not doc:
         raise HTTPException(status_code=404, detail="Unknown reward")
     if doc["status"] == "claimed":
-        return {"status": "ok", "coins_earned": int(doc["coins"]), "profile": public_profile(await load_user(uid))}
+        return {"status": "ok", "coins_earned": int(doc["coins"]), "segment": doc.get("segment"),
+                "profile": public_profile(await load_user(uid))}
     if doc["status"] == "rejected":
         raise HTTPException(status_code=409, detail="This reward was already doubled")
     if doc["status"] == "pending" and not M.ads_trust_client():
@@ -750,7 +903,7 @@ async def ad_claim(data: AdClaimIn, user: dict = Depends(current_user)):
         raise HTTPException(status_code=409, detail=status)
     if status == "replayed":
         coins = int(doc["coins"])
-    return {"status": "ok", "coins_earned": coins, "profile": public_profile(await load_user(uid))}
+    return {"status": "ok", "coins_earned": coins, "segment": doc.get("segment"), "profile": public_profile(await load_user(uid))}
 
 
 app.include_router(api)

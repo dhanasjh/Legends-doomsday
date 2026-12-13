@@ -248,4 +248,115 @@ AD_DAILY_CAP = 8            # rewarded claims per user per day (all placements)
 AD_DOUBLE_MAX = 400         # most coins one "double my reward" video can add
 AD_FREE_COINS = 60          # "free coins" video in the Store
 AD_FREE_DAILY = 3           # of which at most this many are free-coin videos
-AD_PLACEMENTS = ("double", "coins")
+AD_SPIN_DAILY = 2           # extra Lucky Spins unlocked by a rewarded video, per day
+AD_PLACEMENTS = ("double", "coins", "spin")
+
+
+# ----------------------------------------------------------------------------- lucky spin
+# One free spin per UTC day, plus AD_SPIN_DAILY extra spins earned by watching a video.
+# The server always picks the prize; the client only animates the wheel to the index it is told.
+@dataclass(frozen=True)
+class SpinSegment:
+    coins: int
+    weight: int
+    label: str
+
+
+SPIN_WHEEL: list[SpinSegment] = [
+    SpinSegment(25, 30, "25"),
+    SpinSegment(150, 8, "150"),
+    SpinSegment(50, 25, "50"),
+    SpinSegment(500, 3, "500"),
+    SpinSegment(75, 15, "75"),
+    SpinSegment(250, 5, "250"),
+    SpinSegment(100, 12, "100"),
+    SpinSegment(1000, 2, "JACKPOT"),
+]
+
+
+def spin_pick(rand: float) -> int:
+    """Index of the wheel segment for a uniform random number in [0, 1)."""
+    total = sum(s.weight for s in SPIN_WHEEL)
+    point = min(max(rand, 0.0), 0.999999) * total
+    for i, seg in enumerate(SPIN_WHEEL):
+        point -= seg.weight
+        if point < 0:
+            return i
+    return len(SPIN_WHEEL) - 1
+
+
+def spin_expected_value() -> float:
+    total = sum(s.weight for s in SPIN_WHEEL)
+    return sum(s.coins * s.weight for s in SPIN_WHEEL) / total
+
+
+# ----------------------------------------------------------------------------- challenges
+# Daily and weekly challenges ("missions" on the challenge board). Progress counters are kept
+# per period by the server from what it already validated (run reports, arena results, claims),
+# so a challenge can never be completed by a client claim alone.
+#
+# Metrics:  kills · elites · bosses · stage_clears · three_stars · runs · arena_waves (sum)
+#           arena_best (max in one run) · gameplay_coins · daily_claims · spins · dailies_done
+@dataclass(frozen=True)
+class Challenge:
+    id: str
+    name: str
+    desc: str
+    metric: str
+    target: int
+    coins: int
+    xp: int
+    icon: str
+    needs_arena: bool = False
+
+
+DAILY_CHALLENGES: list[Challenge] = [
+    Challenge("d_kills", "Street Sweeper", "Defeat 25 invaders.", "kills", 25, 80, 40, "sword"),
+    Challenge("d_clears", "Hold the Line", "Clear 2 stages.", "stage_clears", 2, 100, 50, "flag-checkered"),
+    Challenge("d_stars", "Flawless", "Earn a 3-star rating on any stage.", "three_stars", 1, 120, 60, "star-circle"),
+    Challenge("d_runs", "Back in Action", "Play 3 missions or arena runs.", "runs", 3, 60, 30, "play-circle"),
+    Challenge("d_coins", "Treasure Hunter", "Earn 150 coins in battle.", "gameplay_coins", 150, 80, 40, "circle-multiple"),
+    Challenge("d_elites", "Brute Force", "Defeat 2 elite brutes.", "elites", 2, 90, 45, "arm-flex"),
+    Challenge("d_boss", "Giant Slayer", "Defeat Commander Vexar or The Ravager.", "bosses", 1, 150, 80, "skull"),
+    Challenge("d_spin", "Feeling Lucky", "Spin the Lucky Wheel.", "spins", 1, 30, 15, "ferris-wheel"),
+    Challenge("d_arena", "Arena Survivor", "Survive 5 waves in one Arena run.", "arena_best", 5, 120, 60, "shield-sword", True),
+    Challenge("d_waves", "Wave Breaker", "Survive 8 Arena waves in total.", "arena_waves", 8, 100, 50, "waves", True),
+]
+WEEKLY_CHALLENGES: list[Challenge] = [
+    Challenge("w_kills", "Invasion Breaker", "Defeat 250 invaders this week.", "kills", 250, 400, 200, "account-group"),
+    Challenge("w_clears", "City Guardian", "Clear 12 stages this week.", "stage_clears", 12, 450, 220, "city"),
+    Challenge("w_stars", "Star Hunter", "Earn 3 stars on 5 stages this week.", "three_stars", 5, 400, 200, "star-shooting"),
+    Challenge("w_arena", "Arena Champion", "Survive 40 Arena waves this week.", "arena_waves", 40, 450, 220, "crown", True),
+    Challenge("w_dailies", "Dedicated Hero", "Complete 12 daily challenges this week.", "dailies_done", 12, 600, 300, "calendar-check"),
+    Challenge("w_login", "Loyal Defender", "Claim 5 supply drops this week.", "daily_claims", 5, 250, 120, "gift"),
+]
+CHALLENGE_BY_ID = {c.id: c for c in DAILY_CHALLENGES + WEEKLY_CHALLENGES}
+DAILY_PICK = 3                 # daily challenges offered each day
+DAILY_SWEEP_COINS = 150        # bonus chest for finishing all of today's daily challenges
+DAILY_SWEEP_XP = 75
+MAX_METRICS = {"arena_best"}   # metrics that keep the best value instead of a running total
+
+
+def day_key(d: date) -> str:
+    return d.isoformat()
+
+
+def week_key(d: date) -> str:
+    y, w, _ = d.isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def _stable_hash(text: str) -> int:
+    import hashlib
+    return int(hashlib.sha256(text.encode()).hexdigest()[:12], 16)
+
+
+def daily_challenges_for(user_id: str, d: date, arena_open: bool) -> list[Challenge]:
+    """A per-player, per-day rotation of DAILY_PICK challenges (stable for the whole day)."""
+    pool = [c for c in DAILY_CHALLENGES if arena_open or not c.needs_arena]
+    ranked = sorted(pool, key=lambda c: _stable_hash(f"{user_id}:{d.isoformat()}:{c.id}"))
+    return ranked[:DAILY_PICK]
+
+
+def weekly_challenges_for(arena_open: bool) -> list[Challenge]:
+    return [c for c in WEEKLY_CHALLENGES if arena_open or not c.needs_arena]
