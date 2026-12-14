@@ -45,11 +45,11 @@ export default function Login() {
       <KeyboardAwareScrollView
         bottomOffset={16}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[s.scroll, { paddingLeft: insets.left + spacing.xl, paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}
+        contentContainerStyle={[s.scroll, { paddingLeft: insets.left + spacing.xl, paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.sm }]}
       >
         <View style={s.form} testID="auth-form">
           <Text style={s.brand}>LEGENDS: DOOMSDAY</Text>
-          <Text style={s.heading}>{mode === "login" ? "WELCOME BACK, HERO" : "JOIN THE LAST ALLIANCE"}</Text>
+          <Text style={s.heading} numberOfLines={1} adjustsFontSizeToFit>{mode === "login" ? "WELCOME BACK, HERO" : "JOIN THE LAST ALLIANCE"}</Text>
           {mode === "register" && (
             <TextInput testID="auth-name-input" style={s.input} placeholder="Hero name" placeholderTextColor={colors.muted} value={name} onChangeText={setName} maxLength={24} />
           )}
@@ -70,11 +70,11 @@ const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   bg: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   scroll: { flexGrow: 1, justifyContent: "center" },
-  form: { width: 380, maxWidth: "48%", backgroundColor: c.glass, borderWidth: 1, borderColor: c.border, borderRadius: radius.md, padding: spacing.xl, gap: spacing.md },
-  brand: { fontFamily: fonts.display, fontSize: 16, color: c.gold, letterSpacing: 3 },
-  heading: { fontFamily: fonts.display, fontSize: 26, color: c.onSurface, letterSpacing: 1 },
-  input: { height: 48, borderRadius: radius.sm, backgroundColor: c.surfaceTertiary, color: c.onSurface, paddingHorizontal: spacing.lg, fontFamily: fonts.text, fontSize: 15, borderWidth: 1, borderColor: c.border },
+  form: { width: 420, maxWidth: "56%", backgroundColor: c.glass, borderWidth: 1, borderColor: c.border, borderRadius: radius.md, paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.sm },
+  brand: { fontFamily: fonts.display, fontSize: 14, color: c.gold, letterSpacing: 3 },
+  heading: { fontFamily: fonts.display, fontSize: 24, color: c.onSurface, letterSpacing: 1, marginBottom: spacing.xs },
+  input: { height: 44, borderRadius: radius.sm, backgroundColor: c.surfaceTertiary, color: c.onSurface, paddingHorizontal: spacing.lg, fontFamily: fonts.text, fontSize: 15, borderWidth: 1, borderColor: c.border },
   error: { color: c.error, fontFamily: fonts.text, fontSize: 13 },
-  toggle: { alignSelf: "center", paddingVertical: spacing.sm, minHeight: 44, justifyContent: "center" },
+  toggle: { alignSelf: "center", paddingVertical: spacing.xs, minHeight: 36, justifyContent: "center" },
   toggleText: { color: c.brandPrimary, fontFamily: fonts.text, fontSize: 14 },
 }));

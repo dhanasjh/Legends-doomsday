@@ -102,15 +102,11 @@ export default function Home() {
             <ScrollView contentContainerStyle={s.railInner} showsVerticalScrollIndicator={false}>
               {nav.map((n) => (
                 <Pressable key={n.id} testID={`home-nav-${n.id}`} onPress={() => router.push(n.to)} style={({ pressed }) => [s.navItem, pressed && s.navPressed]}>
-                  <Icon name={n.icon} size={20} color={colors.brandPrimary} />
-                  <Text style={s.navText} numberOfLines={1}>{n.label}</Text>
+                  <Icon name={n.icon} size={22} color={colors.brandPrimary} />
+                  <Text style={s.navText} numberOfLines={1} adjustsFontSizeToFit>{n.label}</Text>
                   {"badge" in n && !!n.badge && <View testID={`home-nav-${n.id}-badge`} style={s.badge}><Text style={s.badgeText}>{n.badge}</Text></View>}
                 </Pressable>
               ))}
-              <View style={s.heroTag}>
-                <Text style={s.heroLabel}>TITAN PRIME · SUIT</Text>
-                <Text testID="home-hero-name" style={s.heroName} numberOfLines={1}>{(user.suit_name ?? "Titan Prime").toUpperCase()}</Text>
-              </View>
             </ScrollView>
           </Animated.View>
 
@@ -208,16 +204,14 @@ const useStyles = makeStyles((c) => ({
   res: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: c.glassStrong, borderRadius: radius.pill, paddingHorizontal: spacing.md, height: 36, borderWidth: 1, borderColor: c.border },
   resText: { fontFamily: fonts.display, fontSize: 18, color: c.energy },
   main: { flex: 1, flexDirection: "row", gap: spacing.xl, alignItems: "stretch" },
-  rail: { width: 196 },
-  railInner: { gap: spacing.sm, paddingBottom: spacing.sm, justifyContent: "flex-end", flexGrow: 1 },
-  navItem: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 44, paddingHorizontal: spacing.lg, backgroundColor: c.glass, borderLeftWidth: 3, borderLeftColor: c.brandPrimary, borderRadius: radius.sm },
+  rail: { width: 200 },
+  // 2-column tile grid: all 8 destinations stay visible even on 320dp-tall phones.
+  railInner: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingTop: spacing.sm, paddingBottom: spacing.xs, alignContent: "flex-end", flexGrow: 1 },
+  navItem: { width: 94, height: 52, alignItems: "center", justifyContent: "center", gap: 2, paddingHorizontal: spacing.xs, backgroundColor: c.glass, borderBottomWidth: 2, borderBottomColor: c.brandPrimary, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm },
   navPressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
-  navText: { fontFamily: fonts.display, fontSize: 17, color: c.onSurface, letterSpacing: 1.5 },
+  navText: { fontFamily: fonts.display, fontSize: 13, color: c.onSurface, letterSpacing: 1 },
   badge: { position: "absolute", top: -6, right: -6, minWidth: 22, height: 20, paddingHorizontal: 6, borderRadius: radius.pill, backgroundColor: c.brand, alignItems: "center", justifyContent: "center" },
   badgeText: { fontFamily: fonts.display, fontSize: 12, color: c.onBrand, letterSpacing: 0.5 },
-  heroTag: { marginTop: spacing.xs, paddingLeft: spacing.sm },
-  heroLabel: { fontFamily: fonts.text, fontSize: 10, color: c.muted, letterSpacing: 2 },
-  heroName: { fontFamily: fonts.display, fontSize: 20, color: c.gold, letterSpacing: 1.5 },
   cards: { flex: 1, flexDirection: "row", gap: spacing.md, alignItems: "flex-end", justifyContent: "flex-end" },
   card: { gap: spacing.xs, borderColor: c.brand },
   mainCard: { flex: 1, maxWidth: 420 },

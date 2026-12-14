@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -42,6 +42,9 @@ export default function Armory() {
   const qc = useQueryClient();
   const router = useRouter();
   const [msg, setMsg] = useState("");
+  // Preview area shrinks on short screens so the whole card (and its button) stays visible.
+  const { height } = useWindowDimensions();
+  const stageH = Math.round(Math.max(64, Math.min(118, height - 240)));
   const q = useQuery({ queryKey: ["suits"], queryFn: () => api<{ equipped: string; suits: Suit[] }>("/suits") });
 
   const act = useMutation({
@@ -63,16 +66,16 @@ export default function Armory() {
       {q.isLoading ? <ActivityIndicator color={colors.brandPrimary} style={s.flex} /> : q.isError ? (
         <View style={s.center}><Text style={s.err}>Unable to load the armory.</Text><NeonButton testID="armory-retry-button" label="RETRY" onPress={() => q.refetch()} /></View>
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[s.row, { paddingBottom: insets.bottom + spacing.md }]}>
+        <ScrollView horizontal style={s.flex} showsHorizontalScrollIndicator={false} contentContainerStyle={[s.row, { paddingBottom: insets.bottom + spacing.md }]}>
           {q.data!.suits.map((suit, i) => {
             const equipped = q.data!.equipped === suit.id;
             const affordable = (user?.coins ?? 0) >= suit.price;
             return (
               <Animated.View key={suit.id} entering={FadeInDown.delay(i * 70).duration(350)}>
                 <Panel style={[s.card, equipped && s.equipped]} testID={`armory-suit-${suit.id}`}>
-                  <View style={[s.stage, { backgroundColor: suit.palette.capeIn }]}><SuitPreview p={suit.palette} /></View>
+                  <View style={[s.stage, { height: stageH, backgroundColor: suit.palette.capeIn }]}><SuitPreview p={suit.palette} size={Math.min(84, (stageH - 6) / 1.25)} /></View>
                   <Text style={s.name} numberOfLines={1}>{suit.name.toUpperCase()}</Text>
-                  <Text style={s.tag} numberOfLines={3}>{suit.tagline}</Text>
+                  <Text style={s.tag} numberOfLines={2}>{suit.tagline}</Text>
                   {equipped ? (
                     <View style={s.badge}><Icon name="check-circle" size={18} color={colors.success} /><Text style={s.badgeText}>EQUIPPED</Text></View>
                   ) : suit.owned ? (
@@ -103,7 +106,7 @@ const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   flex: { flex: 1 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md },
-  hint: { fontFamily: fonts.text, fontSize: 12, color: c.onSurfaceTertiary, marginBottom: spacing.sm },
+  hint: { fontFamily: fonts.text, fontSize: 12, color: c.onSurfaceTertiary, marginBottom: spacing.xs },
   err: { color: c.error, fontFamily: fonts.text },
   row: { gap: spacing.md, alignItems: "stretch" },
   card: { width: 176, gap: spacing.xs, alignItems: "center", flex: 1 },

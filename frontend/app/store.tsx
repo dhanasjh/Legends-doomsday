@@ -83,7 +83,7 @@ export default function Store() {
         </View>
       ) : (
         <View style={s.body}>
-          <View style={s.side}>
+          <ScrollView style={s.sideCol} contentContainerStyle={[s.side, { paddingBottom: insets.bottom + spacing.md }]} showsVerticalScrollIndicator={false}>
             <Panel style={s.freeCard} testID="store-free-coins">
               <Icon name="play-box" size={40} color={colors.brandPrimary} />
               <Text style={s.cardTitle}>FREE COINS</Text>
@@ -98,7 +98,7 @@ export default function Store() {
                 ? "Payments are handled by Google Play. Coins are a virtual in-game currency with no cash value. Remove Ads hides ads between missions; bonus videos stay optional."
                 : "Purchases are available in the Android app."}
             </Text>
-          </View>
+          </ScrollView>
           <ScrollView style={s.flex} contentContainerStyle={[s.grid, { paddingBottom: insets.bottom + spacing.xl }]}>
             {q.data.products.map((p, i) => {
               const owned = p.owned || (p.no_ads && q.data.no_ads);
@@ -134,7 +134,8 @@ const useStyles = makeStyles((c) => ({
   flex: { flex: 1 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md },
   body: { flex: 1, flexDirection: "row", gap: spacing.xl, paddingTop: spacing.sm },
-  side: { width: 240, gap: spacing.md },
+  sideCol: { width: 240, flexGrow: 0 },
+  side: { gap: spacing.md },
   freeCard: { gap: spacing.xs, alignItems: "flex-start", borderColor: c.brandPrimary },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   cell: { width: 200 },

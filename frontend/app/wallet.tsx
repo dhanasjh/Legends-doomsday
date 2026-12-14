@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ActivityIndicator, FlatList, RefreshControl, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
@@ -19,6 +19,7 @@ export default function Wallet() {
     <View style={[s.root, { paddingTop: insets.top + spacing.sm, paddingLeft: insets.left + spacing.xl, paddingRight: insets.right + spacing.xl }]}>
       <TopBar title="COIN WALLET" />
       <View style={s.body}>
+        <ScrollView style={s.balanceCol} contentContainerStyle={{ paddingBottom: insets.bottom + spacing.md }} showsVerticalScrollIndicator={false}>
         <Panel style={s.balance}>
           <Icon name="circle-multiple" size={56} color={colors.gold} />
           <Text style={s.label}>BALANCE</Text>
@@ -26,6 +27,7 @@ export default function Wallet() {
           <Text style={s.hint}>Earn coins in missions, the Survival Arena, daily supply drops, trophies and level-ups. Spend them on suits in the Armory, or top up in the Store. Virtual currency with no cash value.</Text>
           {q.data && <Text testID="wallet-cap-text" style={s.hint}>Gameplay coins today: {q.data.gameplay_today}/{q.data.gameplay_cap}</Text>}
         </Panel>
+        </ScrollView>
         <View style={s.list}>
           <Text style={s.label}>TRANSACTION HISTORY</Text>
           {q.isLoading ? <ActivityIndicator color={colors.brandPrimary} /> : q.isError ? (
@@ -62,7 +64,8 @@ export default function Wallet() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   body: { flex: 1, flexDirection: "row", gap: spacing.xl, paddingTop: spacing.sm },
-  balance: { width: 260, alignItems: "flex-start", gap: spacing.xs, alignSelf: "flex-start", borderColor: c.gold },
+  balanceCol: { width: 260, flexGrow: 0 },
+  balance: { alignItems: "flex-start", gap: spacing.xs, borderColor: c.gold },
   label: { fontFamily: fonts.text, fontSize: 12, color: c.muted, letterSpacing: 2, marginBottom: spacing.xs },
   big: { fontFamily: fonts.display, fontSize: 48, color: c.gold },
   hint: { fontFamily: fonts.text, fontSize: 12, color: c.onSurfaceTertiary, lineHeight: 17 },

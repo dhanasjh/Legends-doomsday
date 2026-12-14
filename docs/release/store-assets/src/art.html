@@ -21,6 +21,13 @@
     background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(157,0,255,.0) 0deg 9deg, rgba(157,0,255,.35) 9deg 10deg);
     -webkit-mask: radial-gradient(circle at 50% 50%, #000 0%, transparent 70%); mask: radial-gradient(circle at 50% 50%, #000 0%, transparent 70%); }
   .emblem { position: absolute; }
+  .blast { position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 50% 40%, #FFE7A0 0%, #FFB700 16%, #FF6A00 32%, #E6007A 55%, #5A0B7A 78%, #1A0530 100%); }
+  .burst { position: absolute; inset: -20%; opacity: .55;
+    background: repeating-conic-gradient(from 4deg at 50% 45%, rgba(255,240,180,.0) 0deg 7deg, rgba(255,240,180,.55) 7deg 9deg);
+    -webkit-mask: radial-gradient(circle at 50% 45%, #000 8%, transparent 62%); mask: radial-gradient(circle at 50% 45%, #000 8%, transparent 62%); }
+  .vignette { position: absolute; inset: 0; background: radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 55%, rgba(20,0,35,.6) 100%); }
 
   /* Feature graphic */
   .banner-bg { position: absolute; inset: 0; background: url("../../../../frontend/assets/images/menu_hero.jpg") 78% 18% / 118% auto no-repeat; }
@@ -76,23 +83,75 @@
 </svg>
 </template>
 
+<template id="helmet">
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="hArmor" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5B8DFF"/><stop offset=".45" stop-color="#2458E0"/><stop offset="1" stop-color="#10286E"/>
+    </linearGradient>
+    <linearGradient id="hGold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF0B0"/><stop offset=".4" stop-color="#FFC02E"/><stop offset="1" stop-color="#B86A00"/>
+    </linearGradient>
+    <linearGradient id="hVisor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0E1B44"/><stop offset="1" stop-color="#050A1E"/>
+    </linearGradient>
+    <linearGradient id="hEye" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#E9FEFF"/><stop offset=".5" stop-color="#5FF4FF"/><stop offset="1" stop-color="#00C8E0"/>
+    </linearGradient>
+    <filter id="hGlow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="hShadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#14001f" flood-opacity=".75"/></filter>
+  </defs>
+  <g filter="url(#hShadow)">
+    <!-- crest fins -->
+    <path d="M318 118 L392 34 L376 150 Z" fill="url(#hGold)"/>
+    <path d="M194 118 L120 34 L136 150 Z" fill="url(#hGold)"/>
+    <!-- ear pods -->
+    <rect x="80" y="236" width="36" height="64" rx="10" fill="url(#hGold)"/><rect x="88" y="248" width="20" height="40" rx="6" fill="#16307A"/>
+    <rect x="396" y="236" width="36" height="64" rx="10" fill="url(#hGold)"/><rect x="404" y="248" width="20" height="40" rx="6" fill="#16307A"/>
+    <!-- helmet shell -->
+    <path d="M256 58 C350 58 410 126 414 214 L418 300 C418 372 368 430 300 458 L256 474 L212 458 C144 430 94 372 94 300 L98 214 C102 126 162 58 256 58 Z"
+          fill="url(#hArmor)" stroke="url(#hGold)" stroke-width="12" stroke-linejoin="round"/>
+    <!-- centre crest stripe -->
+    <path d="M256 64 L232 118 L256 206 L280 118 Z" fill="url(#hGold)"/>
+    <!-- brow plates -->
+    <path d="M118 214 C150 170 206 160 246 196 L256 214 L266 196 C306 160 362 170 394 214 L380 232 L132 232 Z" fill="#183A9E" opacity=".9"/>
+    <!-- faceplate / visor -->
+    <path d="M132 232 L380 232 L360 314 L300 346 L256 356 L212 346 L152 314 Z" fill="url(#hVisor)" stroke="url(#hGold)" stroke-width="8" stroke-linejoin="round"/>
+    <!-- glowing eyes -->
+    <g>
+      <path d="M148 242 L242 280 L232 308 L168 286 Z" fill="#00F0FF" filter="url(#hGlow)" opacity=".95"/>
+      <path d="M364 242 L270 280 L280 308 L344 286 Z" fill="#00F0FF" filter="url(#hGlow)" opacity=".95"/>
+      <path d="M148 242 L242 280 L232 308 L168 286 Z" fill="url(#hEye)"/>
+      <path d="M364 242 L270 280 L280 308 L344 286 Z" fill="url(#hEye)"/>
+    </g>
+    <!-- jaw plates -->
+    <path d="M176 340 L222 362 L256 370 L290 362 L336 340 L320 410 L256 440 L192 410 Z" fill="#183A9E"/>
+    <path d="M206 384 L256 402 L306 384" fill="none" stroke="url(#hGold)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M226 414 L256 424 L286 414" fill="none" stroke="url(#hGold)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- specular highlight -->
+    <path d="M150 150 C176 108 216 86 250 82 C214 104 186 132 168 170 Z" fill="#FFFFFF" opacity=".28"/>
+  </g>
+</svg>
+</template>
+
 <div id="root"></div>
 <script>
   const mode = new URLSearchParams(location.search).get("mode") || "icon";
   const root = document.getElementById("root");
   const emblem = () => document.getElementById("emblem").content.firstElementChild.cloneNode(true);
+  const helmet = () => document.getElementById("helmet").content.firstElementChild.cloneNode(true);
   const stage = (w, h) => { const s = document.createElement("div"); s.className = "stage"; s.style.width = w + "px"; s.style.height = h + "px"; root.appendChild(s); return s; };
   const place = (s, svg, size, cx, cy) => { svg.setAttribute("class", "emblem"); Object.assign(svg.style, { width: size + "px", height: size + "px", left: (cx - size / 2) + "px", top: (cy - size / 2) + "px" }); s.appendChild(svg); };
   const add = (s, cls, html) => { const d = document.createElement("div"); d.className = cls; if (html) d.innerHTML = html; s.appendChild(d); return d; };
 
   if (mode === "icon") {            // full-bleed square (legacy icon, Play 512 icon, favicon)
-    const s = stage(1024, 1024); add(s, "bg-grad"); add(s, "rays"); place(s, emblem(), 800, 512, 520);
+    const s = stage(1024, 1024); add(s, "blast"); add(s, "burst"); add(s, "vignette"); place(s, helmet(), 900, 512, 540);
   } else if (mode === "adaptive") { // transparent foreground; Android masks to the centre ~66%
-    const s = stage(1024, 1024); place(s, emblem(), 600, 512, 516);
+    const s = stage(1024, 1024); place(s, helmet(), 640, 512, 530);
   } else if (mode === "adaptive-bg") {
-    const s = stage(1024, 1024); add(s, "bg-grad"); add(s, "rays");
+    const s = stage(1024, 1024); add(s, "blast"); add(s, "burst"); add(s, "vignette");
   } else if (mode === "splash") {
-    const s = stage(1024, 1024); place(s, emblem(), 1000, 512, 512);
+    const s = stage(1024, 1024); place(s, helmet(), 1000, 512, 512);
   } else if (mode === "banner") {   // Play Store feature graphic 1024x500
     const s = stage(1024, 500);
     add(s, "banner-bg"); add(s, "banner-shade");

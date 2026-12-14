@@ -50,15 +50,15 @@ export default function Missions() {
                   style={({ pressed }) => [s.card, { width: cardW }, st.unlocked ? s.cardOpen : s.cardLocked, pressed && s.pressed]}
                 >
                   <Text style={s.num}>0{st.stage}</Text>
-                  <Text style={s.name}>{st.name.toUpperCase()}</Text>
-                  <Text style={s.blurb}>{BLURB[i]}</Text>
+                  <Text style={s.name} numberOfLines={1} adjustsFontSizeToFit>{st.name.toUpperCase()}</Text>
+                  <Text style={s.blurb} numberOfLines={3}>{BLURB[i]}</Text>
                   <View style={s.stars} testID={`mission-stage-${st.stage}-stars`}>
                     {[0, 1, 2].map((k) => <Icon key={k} name={k < st.stars ? "star" : "star-outline"} size={20} color={k < st.stars ? colors.gold : colors.muted} />)}
                   </View>
-                  <Text style={s.par}>★ clear · ★ under {Math.floor(st.par_seconds / 60)}:{String(st.par_seconds % 60).padStart(2, "0")} · ★ ≤{st.par_hits} hits</Text>
+                  <Text style={s.par} numberOfLines={1} adjustsFontSizeToFit>★ clear · ★ under {Math.floor(st.par_seconds / 60)}:{String(st.par_seconds % 60).padStart(2, "0")} · ★ ≤{st.par_hits} hits</Text>
                   <View style={s.status}>
                     <Icon name={st.cleared ? "check-circle" : st.unlocked ? "play-circle" : "lock"} size={20} color={st.cleared ? colors.gold : st.unlocked ? colors.brandPrimary : colors.error} />
-                    <Text testID={`mission-stage-${st.stage}-status`} style={s.statusText}>{st.cleared ? "CLEARED" : st.unlocked ? "PLAY" : "LOCKED"}</Text>
+                    <Text testID={`mission-stage-${st.stage}-status`} style={s.statusText} numberOfLines={1}>{st.cleared ? "CLEARED" : st.unlocked ? "PLAY" : "LOCKED"}</Text>
                   </View>
                 </Pressable>
               </Animated.View>
@@ -71,8 +71,8 @@ export default function Missions() {
                 style={({ pressed }) => [s.card, s.arena, { width: cardW }, !q.data!.stages[1].unlocked && s.cardLocked, pressed && s.pressed]}
               >
                 <Text style={[s.num, { color: colors.brand }]}>∞</Text>
-                <Text style={s.name}>SURVIVAL ARENA</Text>
-                <Text style={s.blurb}>Endless escalating waves. Vexar returns every 5th wave. How long can you hold?</Text>
+                <Text style={s.name} numberOfLines={1} adjustsFontSizeToFit>SURVIVAL ARENA</Text>
+                <Text style={s.blurb} numberOfLines={4}>Endless escalating waves. Vexar returns every 5th wave. How long can you hold?</Text>
                 <View style={s.status}>
                   <Icon name={q.data!.stages[1].unlocked ? "shield-sword" : "lock"} size={20} color={q.data!.stages[1].unlocked ? colors.brand : colors.error} />
                   <Text testID="mission-arena-status" style={s.statusText}>{q.data!.stages[1].unlocked ? `BEST: WAVE ${q.data!.best_wave}` : "CLEAR STAGE 1"}</Text>
@@ -96,16 +96,16 @@ const useStyles = makeStyles((c) => ({
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md },
   err: { color: c.error, fontFamily: fonts.text, fontSize: 14 },
   row: { gap: spacing.lg, alignItems: "stretch" },
-  card: { width: 200, flex: 1, minHeight: 200, borderRadius: radius.md, padding: spacing.lg, gap: spacing.sm, backgroundColor: c.glass, borderWidth: 1.5 },
+  card: { width: 200, flex: 1, minHeight: 180, borderRadius: radius.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs + 2, backgroundColor: c.glass, borderWidth: 1.5 },
   cardOpen: { borderColor: c.brandPrimary },
   cardLocked: { borderColor: c.border, opacity: 0.55 },
   pressed: { transform: [{ scale: 0.97 }] },
-  num: { fontFamily: fonts.display, fontSize: 34, color: c.gold },
+  num: { fontFamily: fonts.display, fontSize: 30, lineHeight: 32, color: c.gold },
   arena: { borderColor: c.brand },
   stars: { flexDirection: "row", gap: 2 },
   par: { fontFamily: fonts.text, fontSize: 10, color: c.muted },
   name: { fontFamily: fonts.display, fontSize: 19, color: c.onSurface, letterSpacing: 1 },
-  blurb: { fontFamily: fonts.text, fontSize: 12, color: c.onSurfaceTertiary, lineHeight: 17, flex: 1 },
+  blurb: { fontFamily: fonts.text, fontSize: 12, color: c.onSurfaceTertiary, lineHeight: 16, flexShrink: 1, flexGrow: 1, overflow: "hidden" },
   status: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   statusText: { fontFamily: fonts.display, fontSize: 16, color: c.onSurface, letterSpacing: 1.5 },
   note: { fontFamily: fonts.text, fontSize: 12, color: c.muted },
