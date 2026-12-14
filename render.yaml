@@ -6,6 +6,7 @@ services:
     name: legends-doomsday-api
     runtime: python
     rootDir: backend
+    region: virginia      # same region as the MongoDB Atlas cluster (AWS us-east-1)
     plan: free            # free instances sleep after 15 idle minutes; use "starter" for launch
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
