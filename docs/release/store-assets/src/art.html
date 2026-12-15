@@ -44,6 +44,24 @@
   .tag b { color: #00F0FF; font-weight: 700; }
   .badge { position: absolute; left: 60px; top: 390px; display: flex; gap: 12px; }
   .chip { font-family: RajdhaniSemi; font-size: 22px; letter-spacing: 2px; color: #0D0614; padding: 6px 14px; border-radius: 6px; }
+
+  /* Icon v2: painted hero bust from menu_hero.jpg (1600x893) with a doomsday grade */
+  .hero { position: absolute; background-image: url("../../../../frontend/assets/images/menu_hero.jpg"); background-repeat: no-repeat; }
+  .doom { position: absolute; inset: 0;
+    background:
+      linear-gradient(180deg, rgba(24,4,48,.78) 0%, rgba(24,4,48,0) 34%),
+      radial-gradient(ellipse 46% 34% at 0% 70%, rgba(255,72,0,.62) 0%, rgba(255,72,0,0) 100%),
+      radial-gradient(ellipse 46% 34% at 100% 66%, rgba(255,60,0,.55) 0%, rgba(255,60,0,0) 100%),
+      radial-gradient(circle at 50% 27%, rgba(0,0,0,0) 40%, rgba(8,0,20,.55) 100%); }
+  .rim { position: absolute; inset: 0; mix-blend-mode: screen;
+    background: radial-gradient(ellipse 30% 26% at 47% 24%, rgba(60,255,140,.32) 0%, rgba(60,255,140,0) 100%); }
+  .shade { position: absolute; left: 0; right: 0; bottom: 0; height: 36%;
+    background: linear-gradient(0deg, rgba(10,2,22,.96) 0%, rgba(10,2,22,.82) 45%, rgba(10,2,22,0) 100%); }
+  .ttl { position: absolute; left: 0; right: 0; text-align: center; font-family: Rajdhani; font-weight: 700; line-height: 1; }
+  .ttl.l { color: #00F0FF; text-shadow: 0 0 .35em rgba(0,240,255,.8), 0 .06em 0 #001a24; }
+  .ttl.d { background: linear-gradient(180deg, #FFF3C0 0%, #FFC433 42%, #FF7A00 78%, #B23A00 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    -webkit-text-stroke: .025em #2a0d00; filter: drop-shadow(0 .05em 0 #1a0600) drop-shadow(0 0 .18em rgba(255,120,0,.75)); }
 </style>
 </head>
 <body>
@@ -144,14 +162,36 @@
   const place = (s, svg, size, cx, cy) => { svg.setAttribute("class", "emblem"); Object.assign(svg.style, { width: size + "px", height: size + "px", left: (cx - size / 2) + "px", top: (cy - size / 2) + "px" }); s.appendChild(svg); };
   const add = (s, cls, html) => { const d = document.createElement("div"); d.className = cls; if (html) d.innerHTML = html; s.appendChild(d); return d; };
 
+  // Hero bust: square crop of menu_hero.jpg, `src` source px wide, centred on (cx, top y0), drawn at `size` px.
+  const bust = (s, size, src, cx, y0, ox, oy) => {
+    const k = size / src, d = document.createElement("div"); d.className = "hero";
+    Object.assign(d.style, { width: size + "px", height: size + "px", left: (ox || 0) + "px", top: (oy || 0) + "px",
+      backgroundSize: (1600 * k) + "px auto", backgroundPosition: (-(cx - src / 2) * k) + "px " + (-y0 * k) + "px" });
+    s.appendChild(d); return d;
+  };
+  const layer = (s, cls, x, y, w, h) => { const d = add(s, cls); Object.assign(d.style, { inset: "auto", left: x + "px", top: y + "px", width: w + "px", height: h + "px" }); return d; };
+  // "LEGENDS / DOOMSDAY" title laid out for a square box of side `size` at (x, y); the shade spans the full stage width.
+  const title = (s, x, y, size, stageW) => {
+    layer(s, "shade", 0, y + size * .64, stageW, (stageW - y - size * .64));
+    const l = layer(s, "ttl l", x, y + size * .745, size, size * .1); l.textContent = "LEGENDS";
+    Object.assign(l.style, { fontSize: size * .075 + "px", letterSpacing: size * .03 + "px", paddingLeft: size * .03 + "px", boxSizing: "border-box" });
+    const d = layer(s, "ttl d", x, y + size * .81, size, size * .2); d.textContent = "DOOMSDAY";
+    Object.assign(d.style, { fontSize: size * .17 + "px", letterSpacing: size * .006 + "px" });
+  };
+
   if (mode === "icon") {            // full-bleed square (legacy icon, Play 512 icon, favicon)
-    const s = stage(1024, 1024); add(s, "blast"); add(s, "burst"); add(s, "vignette"); place(s, helmet(), 900, 512, 540);
-  } else if (mode === "adaptive") { // transparent foreground; Android masks to the centre ~66%
-    const s = stage(1024, 1024); place(s, helmet(), 640, 512, 530);
-  } else if (mode === "adaptive-bg") {
-    const s = stage(1024, 1024); add(s, "blast"); add(s, "burst"); add(s, "vignette");
-  } else if (mode === "splash") {
-    const s = stage(1024, 1024); place(s, helmet(), 1000, 512, 512);
+    const s = stage(1024, 1024); bust(s, 1024, 380, 1236, 34);
+    layer(s, "doom", 0, 0, 1024, 1024); layer(s, "rim", 0, 0, 1024, 1024); title(s, 0, 0, 1024, 1024);
+  } else if (mode === "adaptive") { // transparent foreground: only the title, inside Android's centre ~66% safe zone
+    const s = stage(1024, 1024); title(s, 232, 190, 560, 1024);
+  } else if (mode === "adaptive-bg") { // painted hero, cropped wider so the safe zone matches the legacy icon
+    const s = stage(1024, 1024); s.style.background = "linear-gradient(180deg, #2a1846 0%, #4a2c5e 12%, #4a2c5e 100%)"; bust(s, 1024, 556, 1236, -54);
+    layer(s, "doom", 0, 0, 1024, 1024); layer(s, "rim", 0, 0, 1024, 1024);
+  } else if (mode === "splash") {   // Android 12+ shows the splash image in a circle
+    const s = stage(1024, 1024); const c = document.createElement("div");
+    Object.assign(c.style, { position: "absolute", left: "112px", top: "112px", width: "800px", height: "800px", borderRadius: "50%", overflow: "hidden",
+      boxShadow: "0 0 0 14px #FFB700, 0 0 40px 10px rgba(255,183,0,.35)" });
+    s.appendChild(c); bust(c, 800, 330, 1236, 40); layer(c, "doom", 0, 0, 800, 800); layer(c, "rim", 0, 0, 800, 800);
   } else if (mode === "banner") {   // Play Store feature graphic 1024x500
     const s = stage(1024, 500);
     add(s, "banner-bg"); add(s, "banner-shade");
