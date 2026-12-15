@@ -937,6 +937,8 @@ async def ad_claim(data: AdClaimIn, user: dict = Depends(current_user)):
 
 app.include_router(api)
 app.mount("/api/game", StaticFiles(directory=ROOT_DIR / "static" / "game", html=True), name="game")
+# Public Privacy Policy and account-deletion pages linked from the Google Play listing.
+app.mount("/legal", StaticFiles(directory=ROOT_DIR / "static" / "legal", html=True), name="legal")
 
 _origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_credentials=False, allow_origins=_origins, allow_methods=["*"], allow_headers=["*"])
