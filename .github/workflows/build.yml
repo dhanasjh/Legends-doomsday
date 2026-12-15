@@ -9,12 +9,12 @@
 #     EXPO_PUBLIC_BACKEND_URL                 https://legends-doomsday-api.onrender.com (default built in)
 #     ADMOB_ANDROID_APP_ID                    ca-app-pub-9761067758707256~7821842081 (default built in)
 #     EXPO_PUBLIC_ADMOB_REWARDED_ANDROID      ca-app-pub-9761067758707256/3784186859 (default built in)
-#     EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID  ca-app-pub-9761067758707256/XXXXXXXXXX
+#     EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID  ca-app-pub-9761067758707256/9354800040 (default built in)
 #   Secrets (only for the signed Play bundle):
 #     ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_UPLOAD_KEYSTORE_PASSWORD,
 #     ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD
-# CI builds use the live AdMob app + rewarded unit above; the interstitial falls back to Google's test unit
-# until its variable is set. Local builds (no env vars) always use test ads. Add your own phones under
+# CI builds use the live AdMob app, rewarded and interstitial units above (a repository variable overrides
+# each default). Local builds (no env vars) always use test ads. Add your own phones under
 # AdMob -> Settings -> Test devices before tapping ads in a CI build.
 name: build
 
@@ -81,7 +81,7 @@ jobs:
       EXPO_PUBLIC_BACKEND_URL: ${{ vars.EXPO_PUBLIC_BACKEND_URL || 'https://legends-doomsday-api.onrender.com' }}
       ADMOB_ANDROID_APP_ID: ${{ vars.ADMOB_ANDROID_APP_ID || 'ca-app-pub-9761067758707256~7821842081' }}
       EXPO_PUBLIC_ADMOB_REWARDED_ANDROID: ${{ vars.EXPO_PUBLIC_ADMOB_REWARDED_ANDROID || 'ca-app-pub-9761067758707256/3784186859' }}
-      EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID: ${{ vars.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID }}
+      EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID: ${{ vars.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID || 'ca-app-pub-9761067758707256/9354800040' }}
       HAS_KEY: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4

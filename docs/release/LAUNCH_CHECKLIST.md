@@ -19,8 +19,8 @@ All of it is server-authoritative. Challenge progress only counts what the serve
 |---|---|---|
 | App ID | `ca-app-pub-9761067758707256~7821842081` | Done. CI builds use it (`.github/workflows/build.yml`). |
 | Rewarded unit ("Rewarded – bonus coins") | `ca-app-pub-9761067758707256/3784186859` | Done. Serves free coins, ×2 rewards and bonus spins. Reward item name doesn't matter. |
-| Interstitial unit | not created yet | **To do:** Ad units → Add ad unit → Interstitial, name `Interstitial – between runs`, defaults. Send me the id (or set the GitHub variable `EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID`). Until then CI builds show Google's test interstitial. |
-| Server-side verification (SSV) | `https://legends-doomsday-api.onrender.com/api/ads/ssv` | **To do after the API is deployed (§1a).** |
+| Interstitial unit | `ca-app-pub-9761067758707256/9354800040` | Done. CI builds use it (shown between runs, capped). |
+| Server-side verification (SSV) | `https://legends-doomsday-api.onrender.com/api/ads/ssv` | Done. Verified on the rewarded unit. |
 
 Local device-test APKs always use Google's test ads. Before tapping ads in a CI-built APK on your own phone, add the phone under **AdMob → Settings → Test devices**, because clicking your own live ads can get the AdMob account suspended.
 
