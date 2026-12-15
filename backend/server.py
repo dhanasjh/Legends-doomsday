@@ -46,7 +46,25 @@ def _required_env(name: str) -> str:
     return value
 
 
-client = AsyncIOMotorClient(_required_env("MONGO_URL"))
+def _escape_mongo_userinfo(uri: str) -> str:
+    """Percent-encode the user name and password in a MongoDB URI.
+
+    Atlas passwords may contain characters such as @ : / ? # % that must be escaped
+    (RFC 3986); pasting the raw password would otherwise crash startup with InvalidURI.
+    Already-escaped values stay the same (decode first, then encode).
+    """
+    from urllib.parse import quote, unquote
+
+    scheme, sep, rest = uri.partition("://")
+    if not sep or "@" not in rest:
+        return uri
+    userinfo, _, hostpart = rest.rpartition("@")  # the host never contains "@"
+    user, colon, password = userinfo.partition(":")
+    enc = lambda v: quote(unquote(v), safe="")  # noqa: E731
+    return f"{scheme}://{enc(user)}{colon}{enc(password) if colon else ''}@{hostpart}"
+
+
+client = AsyncIOMotorClient(_escape_mongo_userinfo(_required_env("MONGO_URL")))
 db = client[_required_env("DB_NAME")]
 JWT_SECRET = _required_env("JWT_SECRET")
 TOKEN_DAYS = 30
