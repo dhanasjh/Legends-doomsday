@@ -115,6 +115,11 @@ Welcome to LEGENDS: DOOMSDAY!
 | Personal info → **Email address** | Yes | No | App functionality, Account management | Required |
 | Financial info → **Purchase history** | Yes | No | App functionality | Optional (only if they buy) |
 | App activity → **App interactions** (progress, rewards) | Yes | No | App functionality, Fraud prevention | Required |
-| Device or other IDs → **Device or other IDs** (advertising ID, via AdMob) | Yes | **Yes** (Google AdMob) | Advertising or marketing, Analytics | Required |
+| Personal info → **User IDs** (account ID) | Yes | No | App functionality, Account management | Required |
+| Location → **Approximate location** (IP address, via AdMob) | Yes | **Yes** (Google AdMob) | Advertising or marketing, Fraud prevention | Required |
+| App info and performance → **Diagnostics** (via AdMob) | Yes | **Yes** (Google AdMob) | Analytics, Advertising or marketing | Required |
+| Device or other IDs → **Device or other IDs** (advertising ID, via AdMob) | Yes | **Yes** (Google AdMob) | Advertising or marketing, Analytics, Fraud prevention | Required |
+
+App interactions are also seen by AdMob (ad views and taps), so mark **App interactions** as shared too, with purposes App functionality, Analytics, Advertising or marketing and Fraud prevention. None of the data is processed ephemerally.
 
 "Shared" means sent to a third party for its own use. AdMob counts as shared; your hosting providers (Render, MongoDB Atlas) count as service providers, which is not sharing.
