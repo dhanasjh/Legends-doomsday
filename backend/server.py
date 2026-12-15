@@ -319,7 +319,7 @@ api = APIRouter(prefix="/api")
 
 @api.get("/")
 async def root():
-    return {"message": "LEGENDS: DOOMSDAY API", "version": "1.3.0"}
+    return {"message": "LEGENDS: DOOMSDAY API", "version": "1.3.1"}
 
 
 @api.post("/auth/register")

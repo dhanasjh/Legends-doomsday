@@ -37,8 +37,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22.22.0
-      - key: EXPO_PUBLIC_BACKEND_URL   # e.g. https://legends-doomsday-api.onrender.com
-        sync: false
+      - key: EXPO_PUBLIC_BACKEND_URL   # the API service's public URL
+        value: https://legends-doomsday-api.onrender.com
     routes:
       - type: rewrite
         source: /*

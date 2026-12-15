@@ -6,7 +6,7 @@
 #
 # Repository settings -> Secrets and variables -> Actions:
 #   Variables (not secret, they end up inside the app anyway):
-#     EXPO_PUBLIC_BACKEND_URL                 https://<your-api>.onrender.com
+#     EXPO_PUBLIC_BACKEND_URL                 https://legends-doomsday-api.onrender.com (default built in)
 #     ADMOB_ANDROID_APP_ID                    ca-app-pub-9761067758707256~7821842081 (default built in)
 #     EXPO_PUBLIC_ADMOB_REWARDED_ANDROID      ca-app-pub-9761067758707256/3784186859 (default built in)
 #     EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID  ca-app-pub-9761067758707256/XXXXXXXXXX
@@ -65,7 +65,7 @@ jobs:
       - run: npm ci
       - run: npx expo export --platform web
         env:
-          EXPO_PUBLIC_BACKEND_URL: ${{ vars.EXPO_PUBLIC_BACKEND_URL || 'https://example.invalid' }}
+          EXPO_PUBLIC_BACKEND_URL: ${{ vars.EXPO_PUBLIC_BACKEND_URL || 'https://legends-doomsday-api.onrender.com' }}
       - run: npx tsc --noEmit
       - run: npx expo lint
 
@@ -78,7 +78,7 @@ jobs:
         working-directory: frontend
     env:
       NODE_ENV: production
-      EXPO_PUBLIC_BACKEND_URL: ${{ vars.EXPO_PUBLIC_BACKEND_URL }}
+      EXPO_PUBLIC_BACKEND_URL: ${{ vars.EXPO_PUBLIC_BACKEND_URL || 'https://legends-doomsday-api.onrender.com' }}
       ADMOB_ANDROID_APP_ID: ${{ vars.ADMOB_ANDROID_APP_ID || 'ca-app-pub-9761067758707256~7821842081' }}
       EXPO_PUBLIC_ADMOB_REWARDED_ANDROID: ${{ vars.EXPO_PUBLIC_ADMOB_REWARDED_ANDROID || 'ca-app-pub-9761067758707256/3784186859' }}
       EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID: ${{ vars.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID }}
