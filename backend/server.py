@@ -35,9 +35,20 @@ import monetization as M
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
-client = AsyncIOMotorClient(os.environ["MONGO_URL"])
-db = client[os.environ["DB_NAME"]]
-JWT_SECRET = os.environ["JWT_SECRET"]
+def _required_env(name: str) -> str:
+    """Fail fast with a readable message (shown in Render's deploy log) when a setting is missing."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise SystemExit(
+            f"Missing environment variable {name}. Set it in Render -> legends-doomsday-api -> Environment "
+            f"(or backend/.env locally), then redeploy. See docs/release/SETUP_STEP_BY_STEP.md."
+        )
+    return value
+
+
+client = AsyncIOMotorClient(_required_env("MONGO_URL"))
+db = client[_required_env("DB_NAME")]
+JWT_SECRET = _required_env("JWT_SECRET")
 TOKEN_DAYS = 30
 log = logging.getLogger("doomsday")
 if len(JWT_SECRET) < 32:

@@ -27,16 +27,23 @@ Even with all three fixed, it only works on the same Wi-Fi. The real fix is to p
    - Name: `legends-doomsday`
    - Provider: **AWS**, Region: **N. Virginia (us-east-1)**. The Render server is set to Virginia too, so they sit close together.
    - Untick "Preload sample dataset" → **Create Deployment**.
-4. **Create the database user** (the "Connect to legends-doomsday" pop-up opens):
-   - Username: `ld_api`
-   - Click **Autogenerate Secure Password**, then **Copy**, and keep the password somewhere safe, such as a password manager. Don't put it in the GitHub repo.
-   - **Create Database User**.
-5. **Allow the Render server in:** left menu → **Security → Network Access** → **+ Add IP Address** → **Allow Access from Anywhere** (fills in `0.0.0.0/0`) → **Confirm**. Render servers don't have a fixed address, so this is needed. The password still protects the database.
-6. **Copy the connection string:** left menu → **Database → Clusters** → **Connect** on `legends-doomsday` → **Drivers** → Driver **Python**, version **3.12 or later**. Copy the string. It looks like:
-   ```
-   mongodb+srv://ld_api:<db_password>@legends-doomsday.ab12cd.mongodb.net/?retryWrites=true&w=majority&appName=legends-doomsday
-   ```
-   Replace `<db_password>` (including the `< >`) with the password from step 4. This full string is your **MONGO_URL**. Treat it like a password.
+4. **Create the server's database user.** Atlas already made a user for you (e.g. `yourname_db_user`). That one is an **atlasAdmin**, so keep it for yourself and give the server its own, less powerful user:
+   1. Left menu → **SECURITY → Database & Network Access** → **Database Users** → **+ ADD NEW DATABASE USER**.
+   2. Authentication Method: **Password**.
+   3. Username: `ld_api`.
+   4. Click **Autogenerate Secure Password**, then **SHOW** and **COPY**. Paste it into Notepad or a password manager for now. Don't put it in GitHub or a chat.
+   5. **Database User Privileges** → **Built-in Role** → **Read and write to any database**.
+   6. Click **Add User**.
+5. **Let the Render server connect.** Same page, left side → **NETWORK ACCESS → IP Access List** → **+ ADD IP ADDRESS** → **ALLOW ACCESS FROM ANYWHERE**. The box fills with `0.0.0.0/0`. Comment: `Render` → **Confirm**. Wait until the status shows **Active** (about a minute). Render servers have no fixed address, so this is required. The password still protects the database.
+6. **Copy the connection string.** **Project Overview** → on the `legends-doomsday` card click **Connect** → **Drivers**. (Or use the **Application Development** box: Select → **Python** → **Get connection string**.)
+   - Driver **Python**, version **4.7 or later**. Skip the "install pymongo" step.
+   - Copy the string in step 3. It looks like:
+     ```
+     mongodb+srv://<db_username>:<db_password>@legends-doomsday.ab12cd.mongodb.net/?retryWrites=true&w=majority&appName=legends-doomsday
+     ```
+   - Replace the user name (it may show your admin user) with `ld_api`, and `<db_password>` (including `< >`) with the password from step 4. Example shape:
+     `mongodb+srv://ld_api:Xy7...Qp@legends-doomsday.ab12cd.mongodb.net/?retryWrites=true&w=majority&appName=legends-doomsday`
+   - This full line is your **MONGO_URL**. Treat it like a password.
 
 ---
 
@@ -62,7 +69,9 @@ Even with all three fixed, it only works on the same Wi-Fi. The real fix is to p
    | legends-doomsday-web | `EXPO_PUBLIC_BACKEND_URL` | `https://legends-doomsday-api.onrender.com` |
 
    `JWT_SECRET`, `DB_NAME`, `ANDROID_PACKAGE_NAME` and `PYTHON_VERSION` are filled in automatically.
-5. Click **Deploy Blueprint** (or **Apply**). The first deploy takes about 5–10 minutes. Watch **legends-doomsday-api → Logs** until you see `Application startup complete`.
+5. Click **Deploy Blueprint** (or **Apply**). If you deployed before filling `MONGO_URL`, the API deploy fails with `Missing environment variable MONGO_URL` (or `KeyError: 'MONGO_URL'`). Fix it: **legends-doomsday-api → Environment → Edit**, add/paste `MONGO_URL` (and `CORS_ORIGINS`), then **Save, rebuild, and deploy**.
+
+   Otherwise: The first deploy takes about 5–10 minutes. Watch **legends-doomsday-api → Logs** until you see `Application startup complete`.
 6. **Check the real addresses.** Open each service. The URL is under its name, e.g. `https://legends-doomsday-api.onrender.com`. If Render added a suffix because the name was taken (e.g. `legends-doomsday-api-x1y2.onrender.com`):
    - API service → `CORS_ORIGINS`: set it to the web site's real URL → **Save, rebuild and deploy**.
    - Web site → `EXPO_PUBLIC_BACKEND_URL`: set it to the API's real URL → **Save, rebuild and deploy**.
