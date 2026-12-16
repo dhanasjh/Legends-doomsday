@@ -115,19 +115,44 @@ export function getGameUrl(): string {
   return `${getApiBase()}/game/`;
 }
 
+// The free server sleeps when idle and needs up to ~60 s to wake. Until it is up, requests either fail
+// to connect or get a 502/503/504 page from the host, so those are retried within this budget.
+const WAKE_BUDGET_MS = 75_000;
+const RETRY_STATUSES = new Set([502, 503, 504]);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Fire-and-forget ping so a sleeping server starts waking while the player is still on the first screen. */
+export function warmUpServer(): void {
+  try {
+    const origin = getApiBase().replace(/\/api$/, "");
+    void fetch(`${origin}/health`).catch(() => undefined);
+  } catch {
+    // no backend URL configured: nothing to warm up
+  }
+}
+
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const base = getApiBase();
   const token = await storage.secureGet(TOKEN_KEY, null);
-  let res: Response;
-  try {
-    res = await fetch(`${base}${path}`, {
-      method: opts.method ?? "GET",
-      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    });
-  } catch {
-    throw new ApiError(0, "No connection. Check your internet and try again.");
+  const started = Date.now();
+  let res: Response | null = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(`${base}${path}`, {
+        method: opts.method ?? "GET",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      // The host's own "waking up" error pages are not JSON; real API errors are, and are never retried.
+      if (!(RETRY_STATUSES.has(res.status) && !ct.includes("json"))) break;
+    } catch {
+      res = null;
+    }
+    if (Date.now() - started > WAKE_BUDGET_MS) break;
+    await sleep(Math.min(2000 * (attempt + 1), 8000));
   }
+  if (!res) throw new ApiError(0, "No connection. Check your internet and try again.");
 
   const contentType = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   if (contentType !== "application/json" && !contentType?.endsWith("+json")) {

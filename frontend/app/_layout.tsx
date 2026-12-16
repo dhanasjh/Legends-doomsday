@@ -3,11 +3,13 @@ import { useFonts } from "expo-font";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { StatusBar } from "expo-status-bar";
+import { NavigationBar } from "expo-navigation-bar";
 import { useEffect } from "react";
-import { LogBox, Platform, StyleSheet, View } from "react-native";
+import { AppState, LogBox, Platform, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
+import { warmUpServer } from "@/src/api";
 import { AuthProvider, useAuth } from "@/src/auth";
 import { initAds } from "@/src/monetization/ads";
 import { initStore } from "@/src/monetization/iap";
@@ -43,7 +45,16 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
+    warmUpServer();
     if (Platform.OS !== "web") ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+    if (Platform.OS !== "android") return;
+    // Full-screen game: keep the system navigation bar hidden (a swipe from the edge shows it briefly),
+    // and hide it again whenever the app comes back to the foreground.
+    NavigationBar.setHidden(true);
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active") { NavigationBar.setHidden(true); warmUpServer(); }
+    });
+    return () => sub.remove();
   }, []);
 
   return (
@@ -53,6 +64,7 @@ export default function RootLayout() {
           <KeyboardProvider>
             <AuthProvider>
               <StatusBar style="light" hidden />
+              {Platform.OS === "android" && <NavigationBar hidden style="light" />}
               {loaded && <AuthGate />}
               {loaded ? (
                 <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface }, animation: "fade" }} />
